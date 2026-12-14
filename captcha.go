@@ -104,6 +104,7 @@ func New(config Config) (*Client, error) {
 	}
 	// 自定义背景复制为当前客户端私有数据，避免生成时读写调用方的图像。
 	config.Slide.Backgrounds = copyBackgrounds(config.Slide.Backgrounds)
+	config.Click.Backgrounds = copyBackgrounds(config.Click.Backgrounds)
 	return &Client{
 		store: config.Store, ttl: config.TTL, prefix: config.Prefix,
 		text: config.Text, slide: config.Slide, click: config.Click,
@@ -117,17 +118,25 @@ func parseFont(data []byte, alphabet string) (*opentype.Font, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := fontSupports(f, alphabet); err != nil {
+		return nil, err
+	}
+	return f, nil
+}
+
+// fontSupports 检查已解析字体的题库覆盖范围，单次换字时不重复解析客户端字体。
+func fontSupports(f *opentype.Font, alphabet string) error {
 	var buffer sfnt.Buffer
 	for _, char := range alphabet {
 		index, err := f.GlyphIndex(&buffer, char)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if index == 0 {
-			return nil, fmt.Errorf("missing character %q", char)
+			return fmt.Errorf("missing character %q", char)
 		}
 	}
-	return f, nil
+	return nil
 }
 
 // randomInt 为答案、目标位置及点击顺序生成密码学随机数。

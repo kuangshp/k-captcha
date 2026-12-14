@@ -5,7 +5,7 @@ Go 字母数字验证码、滑块拼图验证码、文字顺序点选验证码�
 验证码生成、图片绘制和答案校验由本库实现，不依赖 go-utils、base64Captcha、GoCaptcha、AjCaptcha、go-zero 或 GORM。基础字体和图像绘制使用 `golang.org/x/image`。需要 **Go 1.26+**。
 
 ```bash
-go get github.com/kuangshp/k-captcha@v0.1.0
+go get github.com/kuangshp/k-captcha@v0.2.0
 ```
 
 ## 三种验证码
@@ -97,6 +97,14 @@ ok, err := client.VerifySlide(ctx, challenge.ID, captcha.Point{
 
 `SlideConfig.Backgrounds` 可传入自行加载的 `[]image.Image`。库在初始化时复制背景，并在生成时随机选取缩放；为空时使用本库绘制的山景。不会返回未挖缺口的完整原图。
 
+也可以每次生成时单独传背景，不改变复用客户端的全局配置：
+
+```go
+challenge, err := client.GenerateSlide(ctx, captcha.SlideOptions{
+    Background: myImage, // image.Image，例如由 image.Decode 加载的 PNG/JPEG。
+})
+```
+
 ### 文字顺序点选
 
 ```go
@@ -113,6 +121,60 @@ ok, err := client.VerifyClick(ctx, challenge.ID, []captcha.Point{
 ```
 
 提交的是主图原始像素坐标，须还原页面缩放。顺序、数量或区域任一错误都会使该挑战失效。中文字体随库内嵌，部署不需要额外安装字体；扩展字库须同时提供覆盖相应字符的 `ClickConfig.FontData`。
+
+### 外部图片和文字：不传使用默认值
+
+全局配置适用于固定素材池；滑块、点选均可设置背景，点选可同时设置自己的题库：
+
+```go
+client, err := captcha.New(captcha.Config{
+    Slide: captcha.SlideConfig{
+        Backgrounds: []image.Image{myImage},
+    },
+    Click: captcha.ClickConfig{
+        Backgrounds: []image.Image{myImage, anotherImage},
+        Characters: "春夏秋冬山川湖海",
+        // FontData: myFontBytes, // 扩展默认字体未覆盖的字时提供 TTF/OTF 数据。
+    },
+})
+```
+
+若每次请求的图片、文字不同，可以在生成时传一组可选素材：
+
+```go
+slide, err := client.GenerateSlide(ctx, captcha.SlideOptions{
+    Background: myImage,
+})
+click, err := client.GenerateClick(ctx, captcha.ClickOptions{
+    Background: anotherImage,
+    Characters: "春夏秋冬",
+    // FontData: myFontBytes,
+})
+
+// 不传可选参数，或传入零值字段，继续使用全局配置 / 内置默认值。
+slide, err = client.GenerateSlide(ctx)
+click, err = client.GenerateClick(ctx)
+```
+
+- 优先级：**单次非零素材 > 全局配置 > 内置背景 / 题库 / 字体**。图片、题库和字体分别继承，可以只换其中一项。
+- 每次最多传一组 `SlideOptions` / `ClickOptions`；原有不带可选参数的调用继续可用，验证方法不变。
+- 文字按单个 Unicode 字符抽样，不是词语；会去重。题库至少包含 `CharacterCount` 个不同字符，默认至少4个，默认随机要求点击其中3个。
+- 内置字体为默认汉字题库的子集，不能覆盖所有汉字。超出覆盖范围时请传 `FontData`，库会检查完整题库的字形；不会静默生成空白图。
+- 图片自动缩放到配置尺寸，点选文字带深色描边以适应亮背景。全局图片初始化时复制；单次图片只在本次调用期间读取，调用期间不要并发修改像素。
+- 文件、网络图片和字体由应用加载，库只接收 `image.Image` 和字体字节，不主动访问磁盘或远程地址。无效素材明确返回错误，不会静默改用默认值。
+
+可运行 [外部素材示例](examples/custom)：
+
+```bash
+# 不传素材，生成默认滑块和点选。
+go run ./examples/custom
+
+# 传自己的 PNG/JPEG/GIF 和题库。
+go run ./examples/custom -background /path/to/photo.jpg -characters '春夏秋冬山川湖海'
+
+# 题库超出默认字体时，同时传覆盖这些字的 TTF/OTF。
+go run ./examples/custom -background /path/to/photo.png -characters '你好世界' -font /path/to/font.ttf
+```
 
 ## 验证语义
 
@@ -201,4 +263,4 @@ Redis未配置时仅跳过外部集成测试；GitHub Actions 使用专用 Redis
 
 本库代码采用 [MIT](LICENSE)。中文子集字体单独采用 [SIL OFL 1.1](assets/OFL.txt)，英文字体许可见 [assets](assets/README.md)。没有搬入项目业务代码、配置或第三方照片。
 
-通过检查后将源码和版本标签推送至 `https://github.com/kuangshp/k-captcha`。首版标签为 `v0.1.0`；其他项目使用上述 `go get` 命令固定版本。
+通过检查后将源码和版本标签推送至 `https://github.com/kuangshp/k-captcha`。当前版本 `v0.2.0` 增加单次素材与点选背景配置；首版 `v0.1.0` 保留。其他项目使用上述 `go get` 命令固定版本。

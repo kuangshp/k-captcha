@@ -3,6 +3,7 @@ package captcha
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"image"
 	"image/color"
 	"image/draw"
@@ -10,10 +11,36 @@ import (
 	"math"
 	"math/rand/v2"
 
+	xdraw "golang.org/x/image/draw"
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/opentype"
 	"golang.org/x/image/math/fixed"
 )
+
+// validateBackgrounds 在素材进入客户端或单次生成入口时检查可绘制区域。
+func validateBackgrounds(images []image.Image) error {
+	for _, img := range images {
+		if img == nil || img.Bounds().Empty() {
+			return errors.New("captcha: background is empty")
+		}
+	}
+	return nil
+}
+
+// renderBackground 供滑块与点选共用背景选择、缩放逻辑；没有外部图片时生成默认山景。
+func renderBackground(width, height int, images []image.Image) (*image.RGBA, error) {
+	if len(images) == 0 {
+		return background(width, height), nil
+	}
+	index, err := randomInt(len(images))
+	if err != nil {
+		return nil, err
+	}
+	canvas := image.NewRGBA(image.Rect(0, 0, width, height))
+	src := images[index]
+	xdraw.BiLinear.Scale(canvas, canvas.Bounds(), src, src.Bounds(), xdraw.Src, nil)
+	return canvas, nil
+}
 
 // encodePNG 返回可直接赋给网页或 uni-app 图片 src 的 PNG Data URL。
 func encodePNG(img image.Image) (string, error) {

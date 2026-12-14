@@ -6,8 +6,6 @@ import (
 	"image"
 	"image/color"
 	"math"
-
-	xdraw "golang.org/x/image/draw"
 )
 
 // SlideConfig 配置横向拖动的拼图验证码，零值为 310×155、48 像素拼图。
@@ -17,6 +15,11 @@ type SlideConfig struct {
 	PieceSize   int           // 拼图外接正方形边长，默认 48 像素。
 	Tolerance   float64       // 校验位置容差，默认 5 像素。
 	Backgrounds []image.Image // 可选背景；为空使用代码生成的山景，非空时随机选取并缩放。
+}
+
+// SlideOptions 只覆盖本次生成的素材，不修改客户端的全局配置。
+type SlideOptions struct {
+	Background image.Image // 单次背景；nil 使用 SlideConfig.Backgrounds 或默认山景。调用期间勿修改像素。
 }
 
 // SlideChallenge 提供缺口背景、透明拼图与布局参数，不返回正确横坐标。
@@ -49,31 +52,27 @@ func (config *SlideConfig) defaults() error {
 	if config.PieceSize < 32 || config.PieceSize > 256 || config.Width < config.PieceSize*3 || config.Height < config.PieceSize+16 || config.Width > 2048 || config.Height > 2048 || !finite(config.Tolerance) || config.Tolerance < 0 || config.Tolerance > float64(config.PieceSize)/4 {
 		return errors.New("captcha: invalid slide dimensions, piece size or tolerance")
 	}
-	for _, img := range config.Backgrounds {
-		if img == nil || img.Bounds().Empty() {
-			return errors.New("captcha: slide background is empty")
-		}
-	}
-	return nil
+	return validateBackgrounds(config.Backgrounds)
 }
 
-// GenerateSlide 独立随机选择缺口位置，裁切拼图并保存校验坐标。
-func (c *Client) GenerateSlide(ctx context.Context) (*SlideChallenge, error) {
+// GenerateSlide 独立随机选择缺口位置，裁切拼图并保存校验坐标；最多传一组单次素材。
+func (c *Client) GenerateSlide(ctx context.Context, options ...SlideOptions) (*SlideChallenge, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	config := c.slide
-	var canvas *image.RGBA
-	if len(config.Backgrounds) == 0 {
-		canvas = background(config.Width, config.Height)
-	} else {
-		index, err := randomInt(len(config.Backgrounds))
-		if err != nil {
+	if len(options) > 1 {
+		return nil, errors.New("captcha: expected at most one SlideOptions")
+	}
+	if len(options) == 1 && options[0].Background != nil {
+		config.Backgrounds = []image.Image{options[0].Background}
+		if err := validateBackgrounds(config.Backgrounds); err != nil {
 			return nil, err
 		}
-		canvas = image.NewRGBA(image.Rect(0, 0, config.Width, config.Height))
-		src := config.Backgrounds[index]
-		xdraw.BiLinear.Scale(canvas, canvas.Bounds(), src, src.Bounds(), xdraw.Src, nil)
+	}
+	canvas, err := renderBackground(config.Width, config.Height, config.Backgrounds)
+	if err != nil {
+		return nil, err
 	}
 	x, err := randomInt(config.Width - config.PieceSize*2 - 8)
 	if err != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
@@ -17,14 +18,22 @@ const defaultCharacters = "春夏秋冬山川湖海风云星月花草树木青�
 
 // ClickConfig 配置文字顺序点选题；零值在四字主图中要求依次点选三个字。
 type ClickConfig struct {
-	Width          int     // 主图宽度，默认 480 像素。
-	Height         int     // 主图高度，默认 320 像素。
-	CharacterCount int     // 主图显示字数，默认 4，范围 2～9。
-	PointCount     int     // 按顺序点选的字数，默认 3，不超过主图字数。
-	FontSize       int     // 主图字号，默认 60 像素。
-	Tolerance      float64 // 笔画外接区域容差，默认 3 像素，范围 0～10。
-	Characters     string  // 题库，默认使用内嵌字体覆盖的汉字；扩展字库需同时提供字体。
-	FontData       []byte  // 可选 TTF/OTF 字体，默认内嵌的 Noto Sans SC 子集。
+	Width          int           // 主图宽度，默认 480 像素。
+	Height         int           // 主图高度，默认 320 像素。
+	CharacterCount int           // 主图显示字数，默认 4，范围 2～9。
+	PointCount     int           // 按顺序点选的字数，默认 3，不超过主图字数。
+	FontSize       int           // 主图字号，默认 60 像素。
+	Tolerance      float64       // 笔画外接区域容差，默认 3 像素，范围 0～10。
+	Characters     string        // 题库，默认使用内嵌字体覆盖的汉字；扩展字库需同时提供字体。
+	FontData       []byte        // 可选 TTF/OTF 字体，默认内嵌的 Noto Sans SC 子集。
+	Backgrounds    []image.Image // 可选背景池；为空生成默认山景，否则随机选择并缩放。
+}
+
+// ClickOptions 覆盖本次生成的背景、题库和字体；零值字段继承客户端配置。
+type ClickOptions struct {
+	Background image.Image // 单次主图背景；nil 使用全局背景池或默认山景。调用期间勿修改像素。
+	Characters string      // 单次题库，按单个 Unicode 字符抽样；空字符串使用全局或默认题库。
+	FontData   []byte      // 单次 TTF/OTF；为空使用客户端字体，需覆盖本次题库全部字形。
 }
 
 // ClickChallenge 仅返回带文字的主图及顺序提示图片，不暴露目标坐标或文字答案。
@@ -75,15 +84,49 @@ func (config *ClickConfig) defaults() error {
 	if config.Width/cols < side+24 || config.Height/rows < side+24 {
 		return errors.New("captcha: click image too small for configured glyphs")
 	}
-	return nil
+	return validateBackgrounds(config.Backgrounds)
 }
 
-// GenerateClick 随机放置不重复文字并生成顺序提示，答案区域仅写入存储。
-func (c *Client) GenerateClick(ctx context.Context) (*ClickChallenge, error) {
+// GenerateClick 随机放置不重复文字并生成顺序提示；最多传一组素材，答案区域仅写入存储。
+func (c *Client) GenerateClick(ctx context.Context, options ...ClickOptions) (*ClickChallenge, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	config := c.click
+	if len(options) > 1 {
+		return nil, errors.New("captcha: expected at most one ClickOptions")
+	}
+	clickFont := c.clickFont
+	if len(options) == 1 {
+		input := options[0]
+		if input.Background != nil {
+			config.Backgrounds = []image.Image{input.Background}
+			if err := validateBackgrounds(config.Backgrounds); err != nil {
+				return nil, err
+			}
+		}
+		if input.Characters != "" {
+			chars, err := uniqueRunes(input.Characters)
+			if err != nil {
+				return nil, err
+			}
+			if len(chars) < config.CharacterCount {
+				return nil, errors.New("captcha: not enough distinct click characters")
+			}
+			config.Characters = string(chars)
+		}
+		if len(input.FontData) != 0 {
+			var err error
+			clickFont, err = parseFont(input.FontData, config.Characters)
+			if err != nil {
+				return nil, fmt.Errorf("captcha: click font: %w", err)
+			}
+		} else if input.Characters != "" {
+			if err := fontSupports(clickFont, config.Characters); err != nil {
+				return nil, fmt.Errorf("captcha: click font: %w", err)
+			}
+		}
+	}
 	chars := []rune(config.Characters)
 	// 部分 Fisher-Yates 抽样，主图文字和验证目标均不重复。
 	for i := 0; i < config.CharacterCount; i++ {
@@ -93,7 +136,10 @@ func (c *Client) GenerateClick(ctx context.Context) (*ClickChallenge, error) {
 		}
 		chars[i], chars[i+j] = chars[i+j], chars[i]
 	}
-	canvas := background(config.Width, config.Height)
+	canvas, err := renderBackground(config.Width, config.Height, config.Backgrounds)
+	if err != nil {
+		return nil, err
+	}
 	cols := int(math.Ceil(math.Sqrt(float64(config.CharacterCount))))
 	rows := (config.CharacterCount + cols - 1) / cols
 	cellW, cellH := config.Width/cols, config.Height/rows
@@ -113,13 +159,21 @@ func (c *Client) GenerateClick(ctx context.Context) (*ClickChallenge, error) {
 		if err != nil {
 			return nil, err
 		}
-		letter, err := glyph(c.clickFont, chars[i], float64(config.FontSize), side, color.RGBA{255, 246, 211, 255})
+		letter, err := glyph(clickFont, chars[i], float64(config.FontSize), side, color.RGBA{255, 246, 211, 255})
 		if err != nil {
 			return nil, err
 		}
 		letter = rotate(letter, float64(angle-15)*math.Pi/180)
 		bounds := inkBounds(letter).Add(image.Pt(x, y))
 		areas[i] = rectangle{MinX: float64(bounds.Min.X), MinY: float64(bounds.Min.Y), MaxX: float64(bounds.Max.X), MaxY: float64(bounds.Max.Y)}
+		// 深色描边让浅色文字在外部亮背景上也可辨认，目标区域仍以真实笔画为准。
+		for dy := -1; dy <= 1; dy++ {
+			for dx := -1; dx <= 1; dx++ {
+				if dx != 0 || dy != 0 {
+					draw.DrawMask(canvas, image.Rect(x+dx, y+dy, x+side+dx, y+side+dy), image.NewUniform(color.RGBA{24, 35, 48, 255}), image.Point{}, letter, image.Point{}, draw.Over)
+				}
+			}
+		}
 		draw.Draw(canvas, image.Rect(x, y, x+side, y+side), letter, image.Point{}, draw.Over)
 	}
 	order := make([]int, config.CharacterCount)
@@ -139,7 +193,7 @@ func (c *Client) GenerateClick(ctx context.Context) (*ClickChallenge, error) {
 	for i := 0; i < config.PointCount; i++ {
 		index := order[i]
 		targets[i] = areas[index]
-		letter, err := glyph(c.clickFont, chars[index], 28, 40, color.RGBA{28, 43, 62, 255})
+		letter, err := glyph(clickFont, chars[index], 28, 40, color.RGBA{28, 43, 62, 255})
 		if err != nil {
 			return nil, err
 		}
