@@ -5,10 +5,10 @@ Go 验证码工具库，提供字母数字、滑块拼图、文字顺序点选�
 需要 **Go 1.26+**：
 
 ```bash
-go get github.com/kuangshp/k-captcha@v0.4.0
+go get github.com/kuangshp/k-captcha@v0.4.1
 ```
 
-验证码生成、图片绘制和答案校验由本库实现，不依赖 go-utils、base64Captcha、GoCaptcha、AjCaptcha、go-zero 或 GORM。基础图像和字体处理使用 `golang.org/x/image`；内置素材的来源及许可见 [assets](assets/README.md)。
+验证码生成、图片绘制和答案校验由本库实现，不依赖 go-utils、base64Captcha、GoCaptcha、AjCaptcha、go-zero 或 GORM。基础图像和字体处理使用 `golang.org/x/image`；内置素材的来源见[内置素材来源](#内置素材来源)，许可全文集中保留在 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ## 开始使用
 
@@ -548,8 +548,30 @@ Redis未配置时仅跳过外部集成测试；GitHub Actions 使用专用 Redis
 
 本库提供统一的数据结构，能力对应 go-utils 的字母数字、IM 的滑块和 H5 的文字点选，但**不冒充它们的旧 HTTP/AjCaptcha 协议**。接入既有项目时由项目自己的 API、Mapper 适配字段和响应包装；Handler、Logic 仍由项目 `.api` 生成。默认不依赖 AES 或特定 HTTP 框架。
 
+## 内置素材来源
+
+### 中文字体
+
+`assets/CaptchaSansSC-Semibold.ttf` 是Noto Sans SC的静态半粗体子集，字重600，覆盖 `click.go` 的完整默认汉字题库。源字体来自官方 [notofonts/noto-cjk](https://github.com/notofonts/noto-cjk) 的 `Sans2.004` 标签，修改后的字体使用独立名称Captcha Sans SC；字体内部保留版权和许可信息。
+
+- [源文件 NotoSansSC-VF.ttf](https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/Sans/Variable/TTF/Subset/NotoSansSC-VF.ttf)
+- 源文件SHA-256：`d68bafcb48a2707749396aa12bbbd833cb70401f3a9a689fd2902c7e0d295964`
+- 子集SHA-256：`3f5d1af7c1896331451a5b74584c4a3663a5a7fafec4c57a05f47d2bc53781b6`
+
+字体通过 `go:embed` 内嵌，不要求服务器安装中文字体；默认题库以外的字符请通过 `ClickConfig.FontData` 提供覆盖相应字形的TTF/OTF。SIL OFL 1.1全文见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+### 英文字体
+
+使用 `golang.org/x/image/font/gofont/goregular` 提供的Go Regular；Bigelow & Holmes版权声明及完整许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+### 预设背景
+
+`assets/original/` 中7张PNG原样收录自IM项目中保留的 [AjCaptcha](https://github.com/anji-plus/captcha) 背景资源：`1.png`～`6.png`、`bg8.png`，原图均为310×155，没有修改原始文件。素材完整性由测试逐个核对SHA-256，随附Apache-2.0许可全文见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+背景通过 `go:embed` 内嵌，首次使用时解码一次，生成时随机选择并缩放到独立画布；运行时不读取外部目录、不请求远程服务。拼图轮廓、裁切和验证码逻辑仍由本库实现。
+
 ## 许可与发布
 
-本库代码采用 [MIT](LICENSE)。中文子集字体单独采用 [SIL OFL 1.1](assets/OFL.txt)，英文字体和预设背景的来源见 [assets](assets/README.md)。AjCaptcha预设背景保留其随附的 [Apache-2.0许可证](assets/LICENSE.aj-captcha)，没有搬入项目业务代码或配置。
+本库代码采用 [MIT](LICENSE)。英文字体、中文子集字体和预设背景的完整许可及版权声明集中保留在 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，不再分散放置在assets目录；没有搬入项目业务代码或配置。
 
-通过检查后将源码和版本标签推送至 `https://github.com/kuangshp/k-captcha`。当前版本 `v0.4.0` 增加本地与嵌入图片加载方法；已有尺寸、字号、预设、外部素材和历史版本标签保留。其他项目使用上述 `go get` 命令固定版本。
+通过检查后将源码和版本标签推送至 `https://github.com/kuangshp/k-captcha`。当前版本 `v0.4.1` 整理素材说明与许可文件，接口和运行行为不变；历史版本标签保留。其他项目使用上述 `go get` 命令固定版本。

@@ -1,5 +1,10 @@
 # 版本记录
 
+## v0.4.1 — 2026-12-14
+
+- 删除assets目录下分散的三份许可文件及README，完整许可和版权声明集中至根目录THIRD_PARTY_NOTICES.md，素材来源、版本与校验信息并入根README。
+- 更新文档引用；字体、背景图片、SDK接口和运行行为不变。
+
 ## v0.4.0 — 2026-12-14
 
 - 新增LoadImage、LoadImageFS、LoadImagesFS，封装本地图片及embed.FS资源的读取、解码和关闭，自动支持PNG/JPEG/GIF。
