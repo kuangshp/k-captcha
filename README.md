@@ -318,7 +318,7 @@ if err != nil {
 
 ### 外部图片加载
 
-建议使用 `go:embed` 将自己的背景图片打包进二进制，再用 `LoadImagesFS` 一次得到可直接配置的背景池。读取、关闭和解码都由库完成，调用方不需要手写 `os.Open` / `image.Decode`，也不需要导入PNG/JPEG/GIF解码器。
+使用 `go:embed` 将自己的背景图片打包进二进制，再用 `LoadImagesFS` 一次得到可直接配置的背景池。读取、关闭和解码都由库完成，调用方不需要手写 `os.Open` / `image.Decode`，也不需要导入PNG/JPEG/GIF解码器。
 
 先在自己的项目中放入图片，例如：
 
@@ -379,11 +379,10 @@ func main() {
 
 图片在编译时嵌入，程序运行时不需要原来的图片目录。`//go:embed` 必须由调用项目声明：资源路径相对于该Go包目录，只能使用编译时确定的路径或模式，不能通过运行时变量、绝对路径或 `..` 动态嵌入。参见 [Go embed 文档](https://pkg.go.dev/embed)。
 
-库提供以下三个专用方法，均返回结果和 `error`：
+库提供以下两个专用方法，均返回结果和 `error`；传入上面的 `backgroundFiles` 即可加载随二进制分发的图片：
 
 | 方法 | 传入内容 | 返回结果 | 使用场景 |
 | --- | --- | --- | --- |
-| `LoadImage(path)` | 本地图片文件路径 | `image.Image` | 直接从磁盘读取一张图片，相对路径基于工作目录。 |
 | `LoadImageFS(files, name)` | `embed.FS` 等 `fs.FS` 和单个资源名 | `image.Image` | 从已嵌入的文件系统加载一张图片。 |
 | `LoadImagesFS(files, patterns...)` | `fs.FS`；路径参数可省略 | `[]image.Image` | 省略路径时递归查找所有支持的图片；也可指定资源名 / Glob模式筛选子集。 |
 
@@ -397,20 +396,8 @@ if err != nil {
 challenge, err := client.GenerateSlide(ctx, captcha.SlideOptions{Background: myImage})
 ```
 
-如果不打包图片，只想传本地地址，一行加载即可：
-
-```go
-myImage, err := captcha.LoadImage("./photo.jpg")
-if err != nil {
-    return err
-}
-challenge, err := client.GenerateClick(ctx, captcha.ClickOptions{Background: myImage})
-```
-
-运行时加载整个本地图片池，也可使用 `captcha.LoadImagesFS(os.DirFS("./backgrounds"))`，需要导入 `os`。
-
 - 支持PNG、JPEG、GIF，依据文件内容识别格式，库负责注册解码器。
-- FS资源名使用正斜线相对路径；本地 `LoadImage` 支持操作系统文件路径。这些方法不下载HTTP URL。
+- FS资源名使用正斜线相对路径。这些方法不下载HTTP URL；随二进制分发依靠调用方的 `go:embed` 声明。通用 `fs.FS` 接口本身不会自动嵌入图片。
 - 省略路径参数时，递归扫描传入文件系统内所有 `.png`、`.jpg`、`.jpeg`、`.gif` 文件（后缀不区分大小写），按完整资源名排序，忽略其他类型的资源。已经通过 `go:embed` 指定背景范围时，无需在加载方法中重复写路径。
 - 需要筛选部分图片时仍可使用 `captcha.LoadImagesFS(backgroundFiles, "assets/backgrounds/*.png")`。指定模式时按模式及文件名顺序加载，重叠文件只读取一次，每个模式都必须匹配文件。
 - 自动扫描没有找到图片、文件读取或图片解码失败时明确返回错误；指定模式无匹配也会报错，不返回部分素材，不会静默改用预设。
@@ -420,38 +407,44 @@ challenge, err := client.GenerateClick(ctx, captcha.ClickOptions{Background: myI
 
 ### 外部字体加载
 
-字体参数是TTF/OTF文件字节。由调用方读取，再传给对应的 `FontData`：
+字体参数是TTF/OTF文件字节。把字体放入调用项目的 `assets/my-font.ttf`，通过 `go:embed` 声明后直接传给 `FontData`，部署时也无需携带字体目录：
 
 ```go
-fontBytes, err := os.ReadFile("./my-font.ttf") // 需要导入 os。
-if err != nil {
-    return err
-}
-client, err := captcha.New(captcha.Config{
-    Text:  captcha.TextConfig{FontData: fontBytes},
-    Click: captcha.ClickConfig{FontData: fontBytes},
-})
-if err != nil {
-    return err
+import (
+    _ "embed"
+
+    captcha "github.com/kuangshp/k-captcha"
+)
+
+//go:embed assets/my-font.ttf
+var fontBytes []byte
+
+func newClient() (*captcha.Client, error) {
+    return captcha.New(captcha.Config{
+        Text:  captcha.TextConfig{FontData: fontBytes},
+        Click: captcha.ClickConfig{FontData: fontBytes},
+    })
 }
 ```
 
 Text、Click 也可以分别使用不同字体。字体必须覆盖各自完整题库；使用一个文件配置两种验证码时，需要同时覆盖相应字母数字和汉字。单次点选换字体可设置 `ClickOptions.FontData`。
 
-验证码生成接口接收 `image.Image` 和字体字节；可选的 `LoadImage` / `LoadImageFS` / `LoadImagesFS` 封装图片加载。库不主动下载远程地址，无效图片、不可见题库或缺字均明确返回错误。
+验证码生成接口接收 `image.Image` 和字体字节；`LoadImageFS` / `LoadImagesFS` 封装嵌入图片的加载。库不主动下载远程地址，无效图片、不可见题库或缺字均明确返回错误。
 
 可运行 [外部素材示例](examples/custom)：
 
 ```bash
-# 不传素材，生成默认滑块和点选。
+# 使用示例编译时嵌入的背景，生成滑块和点选。
 go run ./examples/custom
 
-# 传自己的 PNG/JPEG/GIF 和题库。
-go run ./examples/custom -background /path/to/photo.jpg -characters '春夏秋冬山川湖海'
+# 选择内置默认背景。
+go run ./examples/custom -background ""
 
-# 题库超出默认字体时，同时传覆盖这些字的 TTF/OTF。
-go run ./examples/custom -background /path/to/photo.png -characters '你好世界' -font /path/to/font.ttf
+# 选择已嵌入的图片、字体和相应题库；参数是资源名，不是磁盘路径。
+go run ./examples/custom -background assets/background.png -characters '春夏秋冬山川湖海' -font assets/font.ttf
 ```
+
+示例的 `assets/background.png` 和 `assets/font.ttf` 分别复制自库内预设 `assets/original/1.png` 与 `assets/CaptchaSansSC-Semibold.ttf`，来源及许可同下文。更换为自己的素材后重新编译，编译好的程序可在没有这些目录的服务器运行。
 
 三类尺寸的可执行配置示例见 [ExampleConfig_layout](example_test.go)，可运行 `go test -run ExampleConfig_layout -v` 查看实际输出尺寸。
 
@@ -575,4 +568,4 @@ Redis未配置时仅跳过外部集成测试；GitHub Actions 使用专用 Redis
 
 本库代码采用 [MIT](LICENSE)。英文字体、中文子集字体和预设背景的完整许可及版权声明集中保留在 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，不再分散放置在assets目录；没有搬入项目业务代码或配置。
 
-通过检查后将源码和版本标签推送至 `https://github.com/kuangshp/k-captcha`。当前版本 `v0.5.0` 支持省略批量加载路径，自动发现传入文件系统里的图片；显式筛选和历史版本标签保留。其他项目使用上述 `go get` 命令固定版本。
+通过检查后将源码和版本标签推送至 `https://github.com/kuangshp/k-captcha`。本次源码移除磁盘路径加载方法 `LoadImage`，统一使用 `LoadImageFS` / `LoadImagesFS` 配合 `go:embed`；这是对该方法调用方的破坏性变更，原有调用方需要改用上面的嵌入示例并重新编译。该变更尚未发布，上面的安装命令仍对应已发布的 `v0.5.0`；内置背景与默认字体继续随二进制分发。其他项目使用上述 `go get` 命令固定版本。

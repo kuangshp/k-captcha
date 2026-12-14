@@ -1,8 +1,9 @@
-// Command custom 演示由应用加载外部图片、文字及字体后传入验证码库。
+// Command custom 演示由应用嵌入自己的图片、文字及字体后传入验证码库。
 package main
 
 import (
 	"context"
+	"embed"
 	"encoding/base64"
 	"flag"
 	"fmt"
@@ -14,11 +15,14 @@ import (
 	captcha "github.com/kuangshp/k-captcha"
 )
 
-// main 解析外部资源参数；未传的素材由客户端使用默认值。
+//go:embed assets/*
+var materials embed.FS
+
+// main 选择编译时嵌入的素材；资源名为空时使用客户端默认值。
 func main() {
-	background := flag.String("background", "", "PNG/JPEG/GIF background path; empty uses default")
+	background := flag.String("background", "assets/background.png", "embedded PNG/JPEG/GIF resource name; empty uses default")
 	characters := flag.String("characters", "", "click character pool; empty uses default")
-	font := flag.String("font", "", "TTF/OTF covering custom characters; empty uses bundled font")
+	font := flag.String("font", "", "embedded TTF/OTF resource name; empty uses bundled font")
 	out := flag.String("out", "./captcha-images", "PNG output directory")
 	flag.Parse()
 	if err := run(*background, *characters, *font, *out); err != nil {
@@ -27,20 +31,20 @@ func main() {
 	}
 }
 
-// run 用工具方法加载本地图片，再把素材传入验证码生成接口。
-func run(path, characters, fontPath, out string) error {
+// run 从二进制内嵌素材加载图片与字体，再传入验证码生成接口。
+func run(backgroundName, characters, fontName, out string) error {
 	var bg image.Image
-	if path != "" {
+	if backgroundName != "" {
 		var err error
-		bg, err = captcha.LoadImage(path)
+		bg, err = captcha.LoadImageFS(materials, backgroundName)
 		if err != nil {
 			return err
 		}
 	}
 	var fontData []byte
-	if fontPath != "" {
+	if fontName != "" {
 		var err error
-		fontData, err = os.ReadFile(fontPath)
+		fontData, err = materials.ReadFile(fontName)
 		if err != nil {
 			return err
 		}

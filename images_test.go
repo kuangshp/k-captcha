@@ -9,9 +9,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io/fs"
-	"os"
 	"path"
-	"path/filepath"
 	"testing"
 	"testing/fstest"
 )
@@ -43,25 +41,11 @@ func imageFixture(t *testing.T, format string, width int) []byte {
 	return output.Bytes()
 }
 
-// TestImageLoaders 验证本地绝对/相对路径及fs.FS中三种格式均能直接加载。
+// TestImageLoaders 验证fs.FS中三种格式均能直接加载。
 func TestImageLoaders(t *testing.T) {
-	dir := t.TempDir()
-	t.Chdir(dir)
 	for _, format := range []string{"png", "jpeg", "gif"} {
 		data := imageFixture(t, format, 8)
 		name := "image." + format
-		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
-			t.Fatal(err)
-		}
-		for _, name := range []string{name, filepath.Join(dir, name)} {
-			img, err := LoadImage(name)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if img.Bounds() != image.Rect(0, 0, 8, 9) {
-				t.Fatalf("incorrect decoded dimensions: %v", img.Bounds())
-			}
-		}
 		files := fstest.MapFS{"assets/" + name: &fstest.MapFile{Data: data}}
 		img, err := LoadImageFS(files, "assets/"+name)
 		if err != nil {
@@ -112,9 +96,6 @@ func TestBatchImageLoader(t *testing.T) {
 // TestImageLoadingErrors 读取、格式及匹配错误明确返回，不生成部分素材或静默走预设。
 func TestImageLoadingErrors(t *testing.T) {
 	files := fstest.MapFS{"bad.txt": &fstest.MapFile{Data: []byte("not an image")}, "ok.png": &fstest.MapFile{Data: imageFixture(t, "png", 8)}}
-	if _, err := LoadImage(filepath.Join(t.TempDir(), "missing.png")); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("missing local file: %v", err)
-	}
 	if _, err := LoadImageFS(files, "missing.png"); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("missing FS image: %v", err)
 	}

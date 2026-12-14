@@ -1,14 +1,19 @@
-.PHONY: check test images
+SHELL := /bin/bash
 
-check:
-	@test -z "$$(gofmt -l .)"
-	go vet ./...
-	go test -race -cover ./...
-	go build ./...
-	cd examples/redis && go vet ./... && go test -race ./... && go build ./...
-
-test:
-	go test -race -cover ./...
-
-images:
-	go run ./examples/basic -out docs/images
+.PHONY: tag
+tag:
+	@current=$$(grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' version.go | head -n1 | tr -d 'v'); \
+	if [ -z "$$current" ]; then echo "version not found in version.go"; exit 1; fi; \
+	maj=$$(echo $$current | cut -d. -f1); \
+	min=$$(echo $$current | cut -d. -f2); \
+	patch=$$(echo $$current | cut -d. -f3); \
+	newpatch=$$(expr $$patch + 1); \
+	new="v$$maj.$$min.$$newpatch"; \
+	printf "Bump: v%s -> %s\n" "$$current" "$$new"; \
+	sed -E -i.bak 's/(const Version = ")([^"]+)(")/\1'"$$new"'\3/' version.go; \
+	git add version.go; \
+	git commit -m "chore(release): $$new"; \
+	git push origin HEAD; \
+	git tag -a "$$new" -m "release $$new"; \
+	git push origin "$$new"; \
+	rm -f version.go.bak

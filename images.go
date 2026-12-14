@@ -7,23 +7,13 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io/fs"
-	"os"
 	"path"
 	"slices"
 	"strings"
 )
 
-// LoadImage 按本地文件路径读取并解码PNG/JPEG/GIF，调用方无需手动打开、关闭或注册解码器。
-// 相对路径基于当前工作目录；需要随二进制分发的图片请使用LoadImageFS或LoadImagesFS。
-func LoadImage(path string) (image.Image, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, fmt.Errorf("captcha: open image %q: %w", path, err)
-	}
-	return decodeImageFile(file, path)
-}
-
-// LoadImageFS 从embed.FS等文件系统读取一张图片，name使用文件系统内的相对资源名。
+// LoadImageFS 从文件系统读取一张图片，name使用其中的相对资源名。
+// 传入编译时声明的embed.FS可让图片随二进制分发，无需部署图片目录。
 func LoadImageFS(files fs.FS, name string) (image.Image, error) {
 	file, err := files.Open(name)
 	if err != nil {
@@ -34,6 +24,7 @@ func LoadImageFS(files fs.FS, name string) (image.Image, error) {
 
 // LoadImagesFS 加载背景池；不传patterns时递归查找PNG/JPG/JPEG/GIF文件，按路径排序。
 // 指定资源名或Glob模式时，每个模式必须匹配文件，按模式及文件名顺序加载并去重。
+// 需要背景随二进制分发时，files必须使用调用方编译时声明的embed.FS。
 func LoadImagesFS(files fs.FS, patterns ...string) ([]image.Image, error) {
 	var names []string
 	if len(patterns) == 0 {
