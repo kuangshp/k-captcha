@@ -5,7 +5,6 @@ import (
 	"embed"
 	"encoding/base64"
 	"errors"
-	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
@@ -24,23 +23,7 @@ var presetFiles embed.FS
 
 // defaultBackgrounds 只解码一次随包内嵌的预设；生成时只读原图并写入独立画布。
 var defaultBackgrounds = sync.OnceValues(func() ([]image.Image, error) {
-	files, err := presetFiles.ReadDir("assets/original")
-	if err != nil {
-		return nil, fmt.Errorf("captcha: read preset backgrounds: %w", err)
-	}
-	images := make([]image.Image, 0, len(files))
-	for _, file := range files {
-		data, err := presetFiles.ReadFile("assets/original/" + file.Name())
-		if err != nil {
-			return nil, fmt.Errorf("captcha: read preset %s: %w", file.Name(), err)
-		}
-		img, err := png.Decode(bytes.NewReader(data))
-		if err != nil {
-			return nil, fmt.Errorf("captcha: decode preset %s: %w", file.Name(), err)
-		}
-		images = append(images, img)
-	}
-	return images, nil
+	return LoadImagesFS(presetFiles, "assets/original/*.png")
 })
 
 // validateBackgrounds 在素材进入客户端或单次生成入口时检查可绘制区域。

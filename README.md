@@ -5,7 +5,7 @@ Go 验证码工具库，提供字母数字、滑块拼图、文字顺序点选�
 需要 **Go 1.26+**：
 
 ```bash
-go get github.com/kuangshp/k-captcha@v0.3.0
+go get github.com/kuangshp/k-captcha@v0.4.0
 ```
 
 验证码生成、图片绘制和答案校验由本库实现，不依赖 go-utils、base64Captcha、GoCaptcha、AjCaptcha、go-zero 或 GORM。基础图像和字体处理使用 `golang.org/x/image`；内置素材的来源及许可见 [assets](assets/README.md)。
@@ -318,48 +318,46 @@ if err != nil {
 
 ### 外部图片加载
 
-`myImage` 的类型是 `image.Image`。先用 `os.Open` 打开自己的图片，再通过 `image.Decode` 解码；解码结果可传给 `Backgrounds` 或单次选项 `Background`。
+建议使用 `go:embed` 将自己的背景图片打包进二进制，再用 `LoadImagesFS` 一次得到可直接配置的背景池。读取、关闭和解码都由库完成，调用方不需要手写 `os.Open` / `image.Decode`，也不需要导入PNG/JPEG/GIF解码器。
 
-下面是完整可运行示例，滑块和点选共用一张外部图片：
+先在自己的项目中放入图片，例如：
+
+```text
+your-app/
+├── main.go
+└── assets/
+    └── backgrounds/
+        └── photo.png
+```
+
+完整示例：
 
 ```go
 package main
 
 import (
     "context"
-    "flag"
+    "embed"
     "fmt"
-    "image"
-    _ "image/jpeg" // 注册 JPEG 解码器。
-    _ "image/png"  // 注册 PNG 解码器。
     "log"
-    "os"
 
     captcha "github.com/kuangshp/k-captcha"
 )
 
+//go:embed assets/backgrounds/*
+var backgroundFiles embed.FS
+
 func main() {
-    path := flag.String("background", "./photo.jpg", "自定义背景文件路径")
-    flag.Parse()
-
-    file, err := os.Open(*path)
-    if err != nil {
-        log.Fatal(err)
-    }
-    defer file.Close()
-
-    myImage, _, err := image.Decode(file)
+    backgrounds, err := captcha.LoadImagesFS(backgroundFiles, "assets/backgrounds/*")
     if err != nil {
         log.Fatal(err)
     }
 
     client, err := captcha.New(captcha.Config{
-        Slide: captcha.SlideConfig{
-            Backgrounds: []image.Image{myImage},
-        },
+        Slide: captcha.SlideConfig{Backgrounds: backgrounds},
         Click: captcha.ClickConfig{
-            Backgrounds: []image.Image{myImage},
-            Characters: "春夏秋冬山川湖海",
+            Backgrounds: backgrounds,
+            Characters:  "春夏秋冬山川湖海",
         },
     })
     if err != nil {
@@ -376,28 +374,48 @@ func main() {
         log.Fatal(err)
     }
     fmt.Printf("滑块 %dx%d；点选 %dx%d\n", slide.Width, slide.Height, click.Width, click.Height)
-    // HTTP 项目中将 slide / click 响应给前端，并在生成与验证请求之间复用 client。
 }
 ```
 
-保存为 `main.go`，安装本库后运行：
+图片在编译时嵌入，程序运行时不需要原来的图片目录。`//go:embed` 必须由调用项目声明：资源路径相对于该Go包目录，只能使用编译时确定的路径或模式，不能通过运行时变量、绝对路径或 `..` 动态嵌入。参见 [Go embed 文档](https://pkg.go.dev/embed)。
 
-```bash
-go run . -background /path/to/photo.jpg
-```
+库提供以下三个专用方法，均返回结果和 `error`：
 
-`./photo.jpg` 相对于进程工作目录，也可以传绝对路径。`image.Decode` 根据图片内容识别格式，需像上面那样导入对应解码器；GIF 可额外导入 `_ "image/gif"`。
+| 方法 | 传入内容 | 返回结果 | 使用场景 |
+| --- | --- | --- | --- |
+| `LoadImage(path)` | 本地图片文件路径 | `image.Image` | 直接从磁盘读取一张图片，相对路径基于工作目录。 |
+| `LoadImageFS(files, name)` | `embed.FS` 等 `fs.FS` 和单个资源名 | `image.Image` | 从已嵌入的文件系统加载一张图片。 |
+| `LoadImagesFS(files, patterns...)` | `fs.FS` 和资源名 / Glob模式 | `[]image.Image` | 批量得到背景池，可直接传给 `Backgrounds`。 |
 
-如果拿到的是文件读取、上传等来源的PNG/JPEG编码字节，可导入 `bytes` 后解码：
+单张嵌入图片也可以这样取，用于上文的 `myImage`：
 
 ```go
-myImage, _, err := image.Decode(bytes.NewReader(imageBytes)) // imageBytes 的类型为 []byte。
+myImage, err := captcha.LoadImageFS(backgroundFiles, "assets/backgrounds/photo.png")
 if err != nil {
     return err
 }
+challenge, err := client.GenerateSlide(ctx, captcha.SlideOptions{Background: myImage})
 ```
 
-多张图片分别解码后，传 `[]image.Image{myImage, anotherImage}`，库会随机选取其中一张。固定素材池建议启动时加载一次，`captcha.New` 会复制图片供后续请求使用。
+如果不打包图片，只想传本地地址，一行加载即可：
+
+```go
+myImage, err := captcha.LoadImage("./photo.jpg")
+if err != nil {
+    return err
+}
+challenge, err := client.GenerateClick(ctx, captcha.ClickOptions{Background: myImage})
+```
+
+运行时加载整个本地图片池，也可使用 `captcha.LoadImagesFS(os.DirFS("./backgrounds"), "*.png")`，需要导入 `os`。
+
+- 支持PNG、JPEG、GIF，依据文件内容识别格式，库负责注册解码器。
+- FS资源名使用正斜线相对路径；本地 `LoadImage` 支持操作系统文件路径。这些方法不下载HTTP URL。
+- 批量模式按传入模式顺序及每个模式内的文件名顺序加载，重叠文件只读取一次；每个模式都必须匹配文件。
+- 背景目录应存放图片；可用 `*.png` 等模式限定格式。文件缺失、模式无匹配或解码失败明确返回错误，不返回部分素材，也不会静默改用预设。
+- 建议在启动时加载一次，传给全局配置。已有 `image.Image` 也可继续直接传入，生成方法的素材优先级不变。
+
+可执行的嵌入示例见 [ExampleLoadImagesFS](example_test.go)，运行 `go test -run ExampleLoad -v` 查看实际结果。
 
 ### 外部字体加载
 
@@ -419,7 +437,7 @@ if err != nil {
 
 Text、Click 也可以分别使用不同字体。字体必须覆盖各自完整题库；使用一个文件配置两种验证码时，需要同时覆盖相应字母数字和汉字。单次点选换字体可设置 `ClickOptions.FontData`。
 
-库只接收 `image.Image` 和字体字节，不主动访问磁盘或远程地址。无效图片、不可见题库或缺字均明确返回错误，不会静默改用默认素材。
+验证码生成接口接收 `image.Image` 和字体字节；可选的 `LoadImage` / `LoadImageFS` / `LoadImagesFS` 封装图片加载。库不主动下载远程地址，无效图片、不可见题库或缺字均明确返回错误。
 
 可运行 [外部素材示例](examples/custom)：
 
@@ -534,4 +552,4 @@ Redis未配置时仅跳过外部集成测试；GitHub Actions 使用专用 Redis
 
 本库代码采用 [MIT](LICENSE)。中文子集字体单独采用 [SIL OFL 1.1](assets/OFL.txt)，英文字体和预设背景的来源见 [assets](assets/README.md)。AjCaptcha预设背景保留其随附的 [Apache-2.0许可证](assets/LICENSE.aj-captcha)，没有搬入项目业务代码或配置。
 
-通过检查后将源码和版本标签推送至 `https://github.com/kuangshp/k-captcha`。当前版本 `v0.3.0` 补齐后端字号与提示图尺寸配置；已有预设、外部素材和历史版本标签保留。其他项目使用上述 `go get` 命令固定版本。
+通过检查后将源码和版本标签推送至 `https://github.com/kuangshp/k-captcha`。当前版本 `v0.4.0` 增加本地与嵌入图片加载方法；已有尺寸、字号、预设、外部素材和历史版本标签保留。其他项目使用上述 `go get` 命令固定版本。

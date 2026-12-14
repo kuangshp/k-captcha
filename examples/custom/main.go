@@ -7,9 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"image"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,16 +27,12 @@ func main() {
 	}
 }
 
-// run 将文件读取留在调用方，库仅接收图像和字体数据，不主动访问磁盘或远程地址。
+// run 用工具方法加载本地图片，再把素材传入验证码生成接口。
 func run(path, characters, fontPath, out string) error {
 	var bg image.Image
 	if path != "" {
-		file, err := os.Open(path)
-		if err != nil {
-			return err
-		}
-		defer file.Close()
-		bg, _, err = image.Decode(file)
+		var err error
+		bg, err = captcha.LoadImage(path)
 		if err != nil {
 			return err
 		}
