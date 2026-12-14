@@ -5,7 +5,7 @@ Go 字母数字验证码、滑块拼图验证码、文字顺序点选验证码�
 验证码生成、图片绘制和答案校验由本库实现，不依赖 go-utils、base64Captcha、GoCaptcha、AjCaptcha、go-zero 或 GORM。基础字体和图像绘制使用 `golang.org/x/image`。需要 **Go 1.26+**。
 
 ```bash
-go get github.com/kuangshp/k-captcha@v0.2.0
+go get github.com/kuangshp/k-captcha@v0.2.1
 ```
 
 ## 三种验证码
@@ -95,7 +95,7 @@ ok, err := client.VerifySlide(ctx, challenge.ID, captcha.Point{
 
 若原图宽310、显示宽620，拖动距离200显示像素应提交 `x=200*310/620=100`。图片、拼图、纵坐标必须使用同一比例缩放；坐标相对于背景内容区域，而不是页面或带边框的容器。默认容差5个原图像素。
 
-`SlideConfig.Backgrounds` 可传入自行加载的 `[]image.Image`。库在初始化时复制背景，并在生成时随机选取缩放；为空时使用本库绘制的山景。不会返回未挖缺口的完整原图。
+`SlideConfig.Backgrounds` 可传入自行加载的 `[]image.Image`。库在初始化时复制背景，并在生成时随机选取缩放；为空时随机使用随包内嵌的7张预设背景。不会返回未挖缺口的完整原图。
 
 也可以每次生成时单独传背景，不改变复用客户端的全局配置：
 
@@ -157,6 +157,7 @@ click, err = client.GenerateClick(ctx)
 ```
 
 - 优先级：**单次非零素材 > 全局配置 > 内置背景 / 题库 / 字体**。图片、题库和字体分别继承，可以只换其中一项。
+- 滑块和点选默认共用 `assets/original` 中7张预设：`1.png`～`6.png`、`bg8.png`。通过 `go:embed` 随二进制分发，首次使用时解码一次，生成时随机选择并缩放，不依赖工作目录或远程图片服务。
 - 每次最多传一组 `SlideOptions` / `ClickOptions`；原有不带可选参数的调用继续可用，验证方法不变。
 - 文字按单个 Unicode 字符抽样，不是词语；会去重。题库至少包含 `CharacterCount` 个不同字符，默认至少4个，默认随机要求点击其中3个。
 - 内置字体为默认汉字题库的子集，不能覆盖所有汉字。超出覆盖范围时请传 `FontData`，库会检查完整题库的字形；不会静默生成空白图。
@@ -261,6 +262,6 @@ Redis未配置时仅跳过外部集成测试；GitHub Actions 使用专用 Redis
 
 ## 许可与发布
 
-本库代码采用 [MIT](LICENSE)。中文子集字体单独采用 [SIL OFL 1.1](assets/OFL.txt)，英文字体许可见 [assets](assets/README.md)。没有搬入项目业务代码、配置或第三方照片。
+本库代码采用 [MIT](LICENSE)。中文子集字体单独采用 [SIL OFL 1.1](assets/OFL.txt)，英文字体和预设背景的来源见 [assets](assets/README.md)。AjCaptcha预设背景保留其随附的 [Apache-2.0许可证](assets/LICENSE.aj-captcha)，没有搬入项目业务代码或配置。
 
-通过检查后将源码和版本标签推送至 `https://github.com/kuangshp/k-captcha`。当前版本 `v0.2.0` 增加单次素材与点选背景配置；首版 `v0.1.0` 保留。其他项目使用上述 `go get` 命令固定版本。
+通过检查后将源码和版本标签推送至 `https://github.com/kuangshp/k-captcha`。当前版本 `v0.2.1` 内嵌7张默认背景；`v0.2.0` 增加单次素材与点选背景配置，历史标签保留。其他项目使用上述 `go get` 命令固定版本。

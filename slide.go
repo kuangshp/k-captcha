@@ -14,12 +14,12 @@ type SlideConfig struct {
 	Height      int           // 背景高度，默认 155 像素。
 	PieceSize   int           // 拼图外接正方形边长，默认 48 像素。
 	Tolerance   float64       // 校验位置容差，默认 5 像素。
-	Backgrounds []image.Image // 可选背景；为空使用代码生成的山景，非空时随机选取并缩放。
+	Backgrounds []image.Image // 可选背景；为空使用内置预设背景，非空时随机选取并缩放。
 }
 
 // SlideOptions 只覆盖本次生成的素材，不修改客户端的全局配置。
 type SlideOptions struct {
-	Background image.Image // 单次背景；nil 使用 SlideConfig.Backgrounds 或默认山景。调用期间勿修改像素。
+	Background image.Image // 单次背景；nil 使用 SlideConfig.Backgrounds 或内置预设背景。调用期间勿修改像素。
 }
 
 // SlideChallenge 提供缺口背景、透明拼图与布局参数，不返回正确横坐标。

@@ -26,12 +26,12 @@ type ClickConfig struct {
 	Tolerance      float64       // 笔画外接区域容差，默认 3 像素，范围 0～10。
 	Characters     string        // 题库，默认使用内嵌字体覆盖的汉字；扩展字库需同时提供字体。
 	FontData       []byte        // 可选 TTF/OTF 字体，默认内嵌的 Noto Sans SC 子集。
-	Backgrounds    []image.Image // 可选背景池；为空生成默认山景，否则随机选择并缩放。
+	Backgrounds    []image.Image // 可选背景池；为空生成内置预设背景，否则随机选择并缩放。
 }
 
 // ClickOptions 覆盖本次生成的背景、题库和字体；零值字段继承客户端配置。
 type ClickOptions struct {
-	Background image.Image // 单次主图背景；nil 使用全局背景池或默认山景。调用期间勿修改像素。
+	Background image.Image // 单次主图背景；nil 使用全局背景池或内置预设背景。调用期间勿修改像素。
 	Characters string      // 单次题库，按单个 Unicode 字符抽样；空字符串使用全局或默认题库。
 	FontData   []byte      // 单次 TTF/OTF；为空使用客户端字体，需覆盖本次题库全部字形。
 }

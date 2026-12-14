@@ -2,20 +2,46 @@ package captcha
 
 import (
 	"bytes"
+	"embed"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
 	"image/png"
 	"math"
-	"math/rand/v2"
+	"sync"
 
 	xdraw "golang.org/x/image/draw"
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/opentype"
 	"golang.org/x/image/math/fixed"
 )
+
+//go:embed assets/original/*.png
+var presetFiles embed.FS
+
+// defaultBackgrounds 只解码一次随包内嵌的预设；生成时只读原图并写入独立画布。
+var defaultBackgrounds = sync.OnceValues(func() ([]image.Image, error) {
+	files, err := presetFiles.ReadDir("assets/original")
+	if err != nil {
+		return nil, fmt.Errorf("captcha: read preset backgrounds: %w", err)
+	}
+	images := make([]image.Image, 0, len(files))
+	for _, file := range files {
+		data, err := presetFiles.ReadFile("assets/original/" + file.Name())
+		if err != nil {
+			return nil, fmt.Errorf("captcha: read preset %s: %w", file.Name(), err)
+		}
+		img, err := png.Decode(bytes.NewReader(data))
+		if err != nil {
+			return nil, fmt.Errorf("captcha: decode preset %s: %w", file.Name(), err)
+		}
+		images = append(images, img)
+	}
+	return images, nil
+})
 
 // validateBackgrounds 在素材进入客户端或单次生成入口时检查可绘制区域。
 func validateBackgrounds(images []image.Image) error {
@@ -27,10 +53,14 @@ func validateBackgrounds(images []image.Image) error {
 	return nil
 }
 
-// renderBackground 供滑块与点选共用背景选择、缩放逻辑；没有外部图片时生成默认山景。
+// renderBackground 供滑块与点选共用背景选择、缩放逻辑；没有外部图片时随机使用内置预设。
 func renderBackground(width, height int, images []image.Image) (*image.RGBA, error) {
 	if len(images) == 0 {
-		return background(width, height), nil
+		var err error
+		images, err = defaultBackgrounds()
+		if err != nil {
+			return nil, err
+		}
 	}
 	index, err := randomInt(len(images))
 	if err != nil {
@@ -49,26 +79,6 @@ func encodePNG(img image.Image) (string, error) {
 		return "", err
 	}
 	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(buffer.Bytes()), nil
-}
-
-// background 绘制原创的渐变山景与纹理，不依赖外部图片服务或第三方照片。
-func background(width, height int) *image.RGBA {
-	canvas := image.NewRGBA(image.Rect(0, 0, width, height))
-	phase := rand.Float64() * 2 * math.Pi // 装饰背景变化不参与答案或挑战标识生成。
-	for y := 0; y < height; y++ {
-		for x := 0; x < width; x++ {
-			wave := 10*math.Sin(float64(x)/21+phase) + 7*math.Cos(float64(x+y)/13)
-			// 小块纹理避免逐像素白噪声使 PNG 难以压缩，减轻验证码接口带宽。
-			noise := (x/4+y/4)%7 - 3
-			depth := float64(y) / float64(height)
-			if depth > .46+.19*math.Sin(float64(x)/float64(width)*11)+.06*math.Cos(float64(x)/17) {
-				canvas.SetRGBA(x, y, color.RGBA{uint8(52 + noise), uint8(90 + wave + float64(noise)), uint8(105 + noise), 255})
-			} else {
-				canvas.SetRGBA(x, y, color.RGBA{uint8(104 + wave + float64(noise)), uint8(155 + noise), uint8(180 + noise), 255})
-			}
-		}
-	}
-	return canvas
 }
 
 // glyph 以留白方块绘制单字，旋转时保留完整笔画并返回透明底图。
