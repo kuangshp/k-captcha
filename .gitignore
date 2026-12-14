@@ -1,6 +1,9 @@
 .DS_Store
+/.idea/
 /captcha-images/
 /coverage.out
 /coverage.html
 /dist/
 *.test
+.DS_Store
+.idea
