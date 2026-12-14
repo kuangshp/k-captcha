@@ -1,84 +1,300 @@
 # k-captcha
 
-Go 字母数字验证码、滑块拼图验证码、文字顺序点选验证码。三种类型各有一个生成方法和一个验证方法，默认内存存储，可通过两个方法的接口接入 Redis 或其他存储。
+Go 验证码工具库，提供字母数字、滑块拼图、文字顺序点选三种验证码。每种各有一个生成方法和一个验证方法，默认使用内存存储，可通过 `Store` 接口接入 Redis 等外部存储。
 
-验证码生成、图片绘制和答案校验由本库实现，不依赖 go-utils、base64Captcha、GoCaptcha、AjCaptcha、go-zero 或 GORM。基础字体和图像绘制使用 `golang.org/x/image`。需要 **Go 1.26+**。
+需要 **Go 1.26+**：
 
 ```bash
 go get github.com/kuangshp/k-captcha@v0.3.0
 ```
 
-## 三种验证码
+验证码生成、图片绘制和答案校验由本库实现，不依赖 go-utils、base64Captcha、GoCaptcha、AjCaptcha、go-zero 或 GORM。基础图像和字体处理使用 `golang.org/x/image`；内置素材的来源及许可见 [assets](assets/README.md)。
 
-| 类型 | 生成 | 一次性验证 | 默认效果 |
-| --- | --- | --- | --- |
-| 字母数字 | `GenerateText(ctx)` | `VerifyText(ctx, id, answer)` | 140×46，4位字母数字；可改为纯数字 |
-| 滑块拼图 | `GenerateSlide(ctx)` | `VerifySlide(ctx, id, point)` | 310×155背景，48×48透明拼图 |
-| 文字点选 | `GenerateClick(ctx)` | `VerifyClick(ctx, id, points)` | 480×320主图显示4个汉字，按提示顺序点击3个 |
-
-返回的图片均为 `data:image/png;base64,...`，可直接设置为网页或 uni-app H5 图片的 `src`；不支持 Data URL 的小程序端需先转为临时图片文件。所有生成方法均不会返回答案或正确横坐标。
-
-字母数字：
-
-![字母数字验证码](docs/images/text.png)
-
-滑块缺口背景及透明拼图（拼图在前端按响应 `y` 放置）：
-
-![滑块背景](docs/images/slide-background.png)
-![透明拼图](docs/images/slide-piece.png)
-
-文字主图和顺序提示图：
-
-![文字点选](docs/images/click.png)
-![点选顺序](docs/images/click-thumbnail.png)
-
-## 创建与复用
+## 开始使用
 
 ```go
 import (
     "context"
-    "log"
+    "errors"
 
     captcha "github.com/kuangshp/k-captcha"
 )
 
-// 启动时创建一次；各 HTTP 请求共享这个客户端。
+// 在应用启动时创建一次，供后续生成、验证请求复用。
 client, err := captcha.New(captcha.Config{})
 if err != nil {
-    log.Fatal(err)
+    return err
 }
-ctx := context.Background() // HTTP 处理时使用 r.Context()。
+ctx := context.Background() // HTTP 请求中使用 r.Context()。
 ```
 
-`Client`、内存存储均可并发复用。默认每个客户端使用独立内存，不能在生成和验证请求中分别创建新的默认客户端。使用共享 Redis Store 时，不同实例可以交叉生成、验证。
+以下为业务函数内的调用片段，假定已有上面的 `client` 和当前请求的 `ctx`，错误处理按返回 `error` 的函数展示。生成与验证通常是两个不同的 HTTP 请求，验证时使用客户端提交的挑战ID及答案。
 
-## 后端配置宽高、字体和字号
+`Client` 和默认内存存储可并发复用。每个默认客户端拥有独立内存，生成后不要重建客户端再验证；多实例部署请注入共享外部存储。
 
-所有图片尺寸均在后端配置，单位为原图像素。全部字段可以省略，`captcha.New(captcha.Config{})` 即使用默认值：
+所有图片均返回 PNG Data URL（`data:image/png;base64,...`），网页和 uni-app H5 可直接设置为图片 `src`；不支持 Data URL 的小程序端需先转为临时图片文件。
 
-| 图片 | 宽高配置及默认值 | 字号配置及默认值 | 字体配置及默认值 |
+## 一、字母数字验证码
+
+### 1. 效果图
+
+![字母数字验证码](docs/images/text.png)
+
+默认140×46、4位字母数字，不区分大小写。可配置为纯数字验证码。
+
+### 2. 生成验证码
+
+```go
+challenge, err := client.GenerateText(ctx)
+if err != nil {
+    return err
+}
+// 将 challenge 返回前端。
+```
+
+返回 `TextChallenge`，包含 `id`、`image`、`width`、`height`、`expiresIn`。前端显示 `image` 并保存 `id`，不向前端返回文字答案。
+
+### 3. 验证验证码
+
+`captchaID` 和 `answer` 是当前业务请求中客户端提交的挑战ID与填写内容：
+
+```go
+ok, err := client.VerifyText(ctx, captchaID, answer)
+if err != nil {
+    return err
+}
+if !ok {
+    return errors.New("验证码错误或已失效，请重新获取")
+}
+// 验证通过，继续登录、注册或发送短信等业务。
+```
+
+忽略答案首尾空白；默认不区分大小写，配置 `CaseSensitive: true` 后区分。挑战仅能验证一次，错误答案也会使该挑战失效。
+
+### 4. 参数配置表
+
+在 `captcha.Config.Text` 中设置 `TextConfig`；省略字段使用默认值。
+
+| 参数 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| 字母数字 | `Text.Width=140`、`Height=46` | `Text.FontSize=0`：按字符格自动适配 | `Text.FontData`：内嵌 Go Regular |
-| 滑块背景 | `Slide.Width=310`、`Height=155` | 图片本身不绘制文字 | 不使用字体 |
-| 滑块拼图 | `Slide.PieceSize=48`：48×48 | 图片本身不绘制文字 | 不使用字体 |
-| 点选主图 | `Click.Width=480`、`Height=320` | `Click.FontSize=60` | `Click.FontData`：内嵌中文字体 |
-| 点选顺序提示图 | `Click.ThumbnailWidth=PointCount*42+12`、`ThumbnailHeight=48`；默认3个目标时138×48 | `Click.ThumbnailFontSize=28` | 与主图共用 `Click.FontData` |
+| `Width` | `int` | `140` | 原图宽度，像素；至少 `Length*18`，最大2048。 |
+| `Height` | `int` | `46` | 原图高度，像素；范围32～512。 |
+| `FontSize` | `int` | `0` | 0为自动适配：`min(Height, Width/Length)*0.76`；显式字号至少8px，须为字符旋转留白。 |
+| `Length` | `int` | `4` | 答案长度，范围1～12。 |
+| `Alphabet` | `string` | `"234567890abcdefghjkmnpqrstuvwxyz"` | 候选字符，去重后至少2个，不含空白或控制字符；纯数字可设为 `"0123456789"`。 |
+| `CaseSensitive` | `bool` | `false` | 是否区分答案大小写；两种模式都会去除答案首尾空白。 |
+| `FontData` | `[]byte` | 内嵌 Go Regular | TTF/OTF文件字节；自定义字体须覆盖完整 `Alphabet`，加载方法见[外部字体加载](#外部字体加载)。 |
 
-例如在服务启动时一次配置：
+例如在启动时创建6位纯数字客户端：
 
 ```go
 client, err := captcha.New(captcha.Config{
     Text: captcha.TextConfig{
-        Width:    200,
+        Width:    240,
         Height:   64,
-        FontSize: 32,
-        // FontData: nil, // 不传使用内嵌字体；传入值为 TTF/OTF 文件字节。
+        FontSize: 28,
+        Length:   6,
+        Alphabet: "0123456789",
     },
+})
+if err != nil {
+    return err
+}
+```
+
+## 二、滑块拼图验证码
+
+### 1. 效果图
+
+缺口背景：
+
+![滑块背景](docs/images/slide-background.png)
+
+透明拼图：
+
+![透明拼图](docs/images/slide-piece.png)
+
+默认310×155背景、48×48拼图。默认背景从内嵌的7张预设中随机选择，效果图展示其中一次生成结果。
+
+### 2. 生成验证码
+
+```go
+challenge, err := client.GenerateSlide(ctx)
+if err != nil {
+    return err
+}
+// 将 challenge 返回前端。
+```
+
+返回 `SlideChallenge`，包含 `id`、`background`、`piece`、`width`、`height`、`pieceWidth`、`pieceHeight`、`y`、`expiresIn`。前端显示背景，将拼图初始放在 `x=0`、`y=响应中的y`；不会返回正确横坐标或完整未挖缺口的原图。
+
+需要本次使用自己的图片时，可传一组可选素材：
+
+```go
+challenge, err := client.GenerateSlide(ctx, captcha.SlideOptions{
+    Background: myImage,
+})
+if err != nil {
+    return err
+}
+```
+
+`myImage` 是 `image.Image`，完整的读取和解码方法见[外部图片加载](#外部图片加载)。
+
+### 3. 验证验证码
+
+`captchaID`、`originalX`、`originalY` 来自客户端请求。坐标表示拼图外接矩形左上角相对于背景内容区域的位置，单位为原图像素；横向拖动时，Y取生成响应中的 `y`：
+
+```go
+ok, err := client.VerifySlide(ctx, captchaID, captcha.Point{
+    X: originalX,
+    Y: originalY,
+})
+if err != nil {
+    return err
+}
+if !ok {
+    return errors.New("滑块位置错误或已失效，请重新获取")
+}
+```
+
+图片和拼图在前端按同一比例缩放。若原图宽310、显示宽620，拖动距离200显示像素，应提交 `X=200*310/620=100`。坐标相对于图片内容区域计算，须扣除图片在页面上的偏移及容器边框。
+
+默认容差5个原图像素。挑战仅能验证一次，位置错误也会使该挑战失效。
+
+### 4. 参数配置表
+
+在 `captcha.Config.Slide` 中设置 `SlideConfig`；省略字段使用默认值。
+
+| 参数 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `Width` | `int` | `310` | 背景原图宽度，像素；至少 `PieceSize*3`，最大2048。 |
+| `Height` | `int` | `155` | 背景原图高度，像素；至少 `PieceSize+16`，最大2048。 |
+| `PieceSize` | `int` | `48` | 正方形拼图外接边长，像素；范围32～256。 |
+| `Tolerance` | `float64` | `5` | X、Y位置容差，原图像素；0使用默认值，正值不超过 `PieceSize/4`。 |
+| `Backgrounds` | `[]image.Image` | 内嵌7张预设 | 全局背景池，生成时随机选择并缩放；初始化时复制像素。 |
+
+`GenerateSlide` 最多接收一组 `SlideOptions`：
+
+| 单次参数 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `Background` | `image.Image` | `nil` | 非nil时覆盖本次背景；nil继承全局背景池或内嵌预设，调用期间不要并发修改像素。 |
+
+例如在启动时配置尺寸：
+
+```go
+client, err := captcha.New(captcha.Config{
     Slide: captcha.SlideConfig{
         Width:     420,
         Height:    210,
         PieceSize: 56,
+        Tolerance: 5,
     },
+})
+if err != nil {
+    return err
+}
+```
+
+滑块图片本身不绘制文字，因此不使用字体；弹窗标题、拖动条提示文字的字体由前端组件设置。
+
+## 三、文字点选验证码
+
+### 1. 效果图
+
+主图：
+
+![文字点选](docs/images/click.png)
+
+顺序提示图：
+
+![点选顺序](docs/images/click-thumbnail.png)
+
+默认480×320主图显示4个汉字，要求按提示图从左到右的顺序点击其中3个。提示图默认138×48；主图、提示图的宽高和字号可在后端分别设置。
+
+### 2. 生成验证码
+
+```go
+challenge, err := client.GenerateClick(ctx)
+if err != nil {
+    return err
+}
+// 将 challenge 返回前端。
+```
+
+返回 `ClickChallenge`，包含 `id`、`image`、`thumbnail`、`width`、`height`、`thumbnailWidth`、`thumbnailHeight`、`pointCount`、`expiresIn`。前端显示主图和顺序提示图，不返回目标坐标或文字答案。
+
+需要本次换图片、题库时，可传一组可选素材：
+
+```go
+challenge, err := client.GenerateClick(ctx, captcha.ClickOptions{
+    Background: myImage,
+    Characters: "春夏秋冬",
+})
+if err != nil {
+    return err
+}
+```
+
+`myImage` 的读取见[外部图片加载](#外部图片加载)。若题库超出默认字体覆盖范围，同时传 `FontData`，加载见[外部字体加载](#外部字体加载)。
+
+### 3. 验证验证码
+
+`captchaID` 和 `points` 来自客户端请求，`points` 为按点击顺序排列的 `[]captcha.Point`。坐标相对于主图内容区域，须先还原成原图像素，使用主图的 `width`、`height`，不是提示图尺寸：
+
+```go
+ok, err := client.VerifyClick(ctx, captchaID, points)
+if err != nil {
+    return err
+}
+if !ok {
+    return errors.New("点选顺序或位置错误，或验证码已失效，请重新获取")
+}
+```
+
+例如默认需要3个坐标，客户端提交的数据形状为：
+
+```json
+[
+    {"x": 120, "y": 70},
+    {"x": 330, "y": 220},
+    {"x": 110, "y": 240}
+]
+```
+
+上面的数值仅展示数据格式，正确位置以本次题图为准。提交数量须等于生成响应的 `pointCount`；顺序、数量或区域任一错误都会使挑战失效，不能用同一ID反复猜测。
+
+### 4. 参数配置表
+
+在 `captcha.Config.Click` 中设置 `ClickConfig`；省略字段使用默认值。
+
+| 参数 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `Width` | `int` | `480` | 主图原始宽度，像素；最大2048，需容纳配置的文字布局。 |
+| `Height` | `int` | `320` | 主图原始高度，像素；最大2048，需容纳配置的文字布局。 |
+| `CharacterCount` | `int` | `4` | 主图文字总数，范围2～9。 |
+| `PointCount` | `int` | `3` | 需按顺序点击的文字数，范围1～`CharacterCount`。 |
+| `FontSize` | `int` | `60` | 主图字号，原图像素；范围20～128，需为旋转和边缘留白。 |
+| `ThumbnailWidth` | `int` | `PointCount*42+12` | 提示图宽度，默认3个目标时为138px；大于12且不超过2048，并须容纳字形。 |
+| `ThumbnailHeight` | `int` | `48` | 提示图高度，像素；大于8且不超过512，并须容纳字形。 |
+| `ThumbnailFontSize` | `int` | `28` | 提示图字号，像素；范围8～128，需与提示图尺寸匹配。 |
+| `Tolerance` | `float64` | `3` | 文字笔画外接区域容差，原图像素；0使用默认值，正值不超过10。 |
+| `Characters` | `string` | 内置汉字题库 | 按单个Unicode字符抽样，去重后至少有 `CharacterCount` 个不同字符；具体默认题库见 [click.go](click.go)。 |
+| `FontData` | `[]byte` | 内嵌中文字体 | TTF/OTF文件字节，主图与提示图共用；须覆盖完整题库，默认字体为子集，不覆盖所有汉字。 |
+| `Backgrounds` | `[]image.Image` | 内嵌7张预设 | 全局背景池，生成时随机选择并缩放；初始化时复制像素。 |
+
+`GenerateClick` 最多接收一组 `ClickOptions`，字段分别继承：
+
+| 单次参数 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `Background` | `image.Image` | `nil` | 非nil时覆盖本次主图背景；调用期间不要并发修改像素。 |
+| `Characters` | `string` | `""` | 非空时覆盖本次题库，仍需满足文字数量及字体覆盖要求。 |
+| `FontData` | `[]byte` | `nil` | 非空时覆盖本次字体；否则使用客户端已解析的字体。 |
+
+例如在启动时配置主图和提示图：
+
+```go
+client, err := captcha.New(captcha.Config{
     Click: captcha.ClickConfig{
         Width:             360,
         Height:            240,
@@ -86,7 +302,7 @@ client, err := captcha.New(captcha.Config{
         ThumbnailWidth:    180,
         ThumbnailHeight:   64,
         ThumbnailFontSize: 32,
-        // FontData: nil, // 主图和提示图共用此字体，省略使用内嵌中文字体。
+        Characters:        "春夏秋冬山川湖海",
     },
 })
 if err != nil {
@@ -94,102 +310,15 @@ if err != nil {
 }
 ```
 
-需要换字体时，由调用方读取字体文件后设置对应 `FontData`：
+全部字段都可以省略。尺寸与字号不匹配时构造函数返回错误，不会静默截断字形。图片中的字号由后端绘制决定；前端可缩放整张图，CSS的 `font-size` 不会改变已经绘制的字。
 
-```go
-fontBytes, err := os.ReadFile("./my-font.ttf") // 需要导入 os，也支持 OTF 文件。
-if err != nil {
-    return err
-}
-client, err := captcha.New(captcha.Config{
-    Text:  captcha.TextConfig{FontData: fontBytes},
-    Click: captcha.ClickConfig{FontData: fontBytes},
-})
-```
+## 外部素材加载
 
-也可以分别给 Text、Click 传不同的字体。字体需覆盖各自完整题库；默认题库不变时，自定义字体须同时包含相应字母数字和汉字。
+素材优先级为 **单次非零选项 → 全局配置 → 内置默认值**，图片、题库、字体逐项继承。内置背景为 `assets/original/1.png`～`6.png`、`bg8.png`，通过 `go:embed` 随二进制分发，首次使用时解码一次，生成时只读原图并写入独立画布。
 
-- `Text.FontSize=0` 会按 `min(Height, Width/Length)*0.76` 自动适配；默认尺寸约26.6px。显式字号至少8px，且须在字符格内为旋转留白，超出时构造函数返回错误。
-- 点选提示图宽高、字号可以独立设置，图片中已经绘制的字不受前端 CSS 的 `font-size` 控制。字号增大时应配合增大画布，无法容纳字形的配置会明确报错。
-- 点选响应包含主图 `width`、`height`，以及提示图 `thumbnailWidth`、`thumbnailHeight`；这些值与实际PNG尺寸一致。
-- 滑块的弹窗标题、拖动条提示文字属于前端组件，字体由前端设置；库不提供不生效的滑块字体字段。
-- 前端可以按需缩放整张图片；点选和拖动提交的坐标仍须还原到后端生成的原图尺寸。
+### 外部图片加载
 
-完整可编译的配置示例见 [ExampleConfig_layout](example_test.go)，可运行 `go test -run ExampleConfig_layout -v` 查看实际输出尺寸。
-
-### 字母数字
-
-```go
-challenge, err := client.GenerateText(ctx)
-if err != nil {
-    return err
-}
-// 发送 challenge 给前端，包括 id、image、width、height、expiresIn。
-
-// 受保护业务入口：answer 是用户填写的文字，id 来自生成响应。
-ok, err := client.VerifyText(ctx, challenge.ID, answer)
-```
-
-默认不区分大小写，忽略答案首尾空白；长度默认为4。纯数字或区分大小写可配置：
-
-```go
-client, err := captcha.New(captcha.Config{
-    Text: captcha.TextConfig{
-        Alphabet:      "0123456789", // 字母数字可省略此项。
-        Length:        6,
-        Width:         180,
-        CaseSensitive: true,
-    },
-})
-```
-
-### 滑块拼图
-
-```go
-challenge, err := client.GenerateSlide(ctx)
-if err != nil {
-    return err
-}
-// 前端显示 background，将 piece 初始放在 x=0、y=challenge.Y。
-// 拖动结束后按原图比例提交拼图外接矩形左上角坐标。
-ok, err := client.VerifySlide(ctx, challenge.ID, captcha.Point{
-    X: originalX,
-    Y: float64(challenge.Y),
-})
-```
-
-若原图宽310、显示宽620，拖动距离200显示像素应提交 `x=200*310/620=100`。图片、拼图、纵坐标必须使用同一比例缩放；坐标相对于背景内容区域，而不是页面或带边框的容器。默认容差5个原图像素。
-
-`SlideConfig.Backgrounds` 可传入自行加载的 `[]image.Image`。库在初始化时复制背景，并在生成时随机选取缩放；为空时随机使用随包内嵌的7张预设背景。不会返回未挖缺口的完整原图。
-
-也可以每次生成时单独传背景，不改变复用客户端的全局配置：
-
-```go
-challenge, err := client.GenerateSlide(ctx, captcha.SlideOptions{
-    Background: myImage, // image.Image，例如由 image.Decode 加载的 PNG/JPEG。
-})
-```
-
-### 文字顺序点选
-
-```go
-challenge, err := client.GenerateClick(ctx)
-if err != nil {
-    return err
-}
-// 显示 image 和 thumbnail；提示图从左到右就是点击顺序。
-ok, err := client.VerifyClick(ctx, challenge.ID, []captcha.Point{
-    {X: firstOriginalX, Y: firstOriginalY},
-    {X: secondOriginalX, Y: secondOriginalY},
-    {X: thirdOriginalX, Y: thirdOriginalY},
-})
-```
-
-提交的是主图原始像素坐标，须还原页面缩放。顺序、数量或区域任一错误都会使该挑战失效。中文字体随库内嵌，部署不需要额外安装字体；扩展字库须同时提供覆盖相应字符的 `ClickConfig.FontData`。
-
-### 外部图片和文字：不传使用默认值
-
-`myImage` 的类型是 `image.Image`。先用 `os.Open` 打开自己的图片文件，再通过 `image.Decode` 解码；把解码结果传给 `Backgrounds` 或单次选项的 `Background`。
+`myImage` 的类型是 `image.Image`。先用 `os.Open` 打开自己的图片，再通过 `image.Decode` 解码；解码结果可传给 `Backgrounds` 或单次选项 `Background`。
 
 下面是完整可运行示例，滑块和点选共用一张外部图片：
 
@@ -259,7 +388,7 @@ go run . -background /path/to/photo.jpg
 
 `./photo.jpg` 相对于进程工作目录，也可以传绝对路径。`image.Decode` 根据图片内容识别格式，需像上面那样导入对应解码器；GIF 可额外导入 `_ "image/gif"`。
 
-如果拿到的是文件读取、上传或其他来源的图片字节，用 `bytes.NewReader` 解码即可（需导入 `bytes` 及相应图片解码器）：
+如果拿到的是文件读取、上传等来源的PNG/JPEG编码字节，可导入 `bytes` 后解码：
 
 ```go
 myImage, _, err := image.Decode(bytes.NewReader(imageBytes)) // imageBytes 的类型为 []byte。
@@ -270,30 +399,27 @@ if err != nil {
 
 多张图片分别解码后，传 `[]image.Image{myImage, anotherImage}`，库会随机选取其中一张。固定素材池建议启动时加载一次，`captcha.New` 会复制图片供后续请求使用。
 
-若每次请求的图片、文字不同，完成上面的图片解码后，也可以在生成时传一组可选素材（以下为函数内调用片段）：
+### 外部字体加载
+
+字体参数是TTF/OTF文件字节。由调用方读取，再传给对应的 `FontData`：
 
 ```go
-slide, err := client.GenerateSlide(ctx, captcha.SlideOptions{
-    Background: myImage,
+fontBytes, err := os.ReadFile("./my-font.ttf") // 需要导入 os。
+if err != nil {
+    return err
+}
+client, err := captcha.New(captcha.Config{
+    Text:  captcha.TextConfig{FontData: fontBytes},
+    Click: captcha.ClickConfig{FontData: fontBytes},
 })
-click, err := client.GenerateClick(ctx, captcha.ClickOptions{
-    Background: myImage,
-    Characters: "春夏秋冬",
-    // FontData: myFontBytes,
-})
-
-// 不传可选参数，或传入零值字段，继续使用全局配置 / 内置默认值。
-slide, err = client.GenerateSlide(ctx)
-click, err = client.GenerateClick(ctx)
+if err != nil {
+    return err
+}
 ```
 
-- 优先级：**单次非零素材 > 全局配置 > 内置背景 / 题库 / 字体**。图片、题库和字体分别继承，可以只换其中一项。
-- 滑块和点选默认共用 `assets/original` 中7张预设：`1.png`～`6.png`、`bg8.png`。通过 `go:embed` 随二进制分发，首次使用时解码一次，生成时随机选择并缩放，不依赖工作目录或远程图片服务。
-- 每次最多传一组 `SlideOptions` / `ClickOptions`；原有不带可选参数的调用继续可用，验证方法不变。
-- 文字按单个 Unicode 字符抽样，不是词语；会去重。题库至少包含 `CharacterCount` 个不同字符，默认至少4个，默认随机要求点击其中3个。
-- 内置字体为默认汉字题库的子集，不能覆盖所有汉字。超出覆盖范围时请传 `FontData`，库会检查完整题库的字形；不会静默生成空白图。
-- 图片自动缩放到配置尺寸，点选文字带深色描边以适应亮背景。全局图片初始化时复制；单次图片只在本次调用期间读取，调用期间不要并发修改像素。
-- 文件、网络图片和字体由应用加载，库只接收 `image.Image` 和字体字节，不主动访问磁盘或远程地址。无效素材明确返回错误，不会静默改用默认值。
+Text、Click 也可以分别使用不同字体。字体必须覆盖各自完整题库；使用一个文件配置两种验证码时，需要同时覆盖相应字母数字和汉字。单次点选换字体可设置 `ClickOptions.FontData`。
+
+库只接收 `image.Image` 和字体字节，不主动访问磁盘或远程地址。无效图片、不可见题库或缺字均明确返回错误，不会静默改用默认素材。
 
 可运行 [外部素材示例](examples/custom)：
 
@@ -307,6 +433,19 @@ go run ./examples/custom -background /path/to/photo.jpg -characters '春夏秋�
 # 题库超出默认字体时，同时传覆盖这些字的 TTF/OTF。
 go run ./examples/custom -background /path/to/photo.png -characters '你好世界' -font /path/to/font.ttf
 ```
+
+三类尺寸的可执行配置示例见 [ExampleConfig_layout](example_test.go)，可运行 `go test -run ExampleConfig_layout -v` 查看实际输出尺寸。
+
+## 通用配置
+
+| 参数 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `Store` | `captcha.Store` | 每客户端独立的 `MemoryStore` | 注入外部存储可跨实例验证；接口实现见下文。 |
+| `TTL` | `time.Duration` | `2*time.Minute` | 挑战有效期；0使用默认值，负值无效。响应 `expiresIn` 为向上取整的秒数。 |
+| `Prefix` | `string` | `"k-captcha"` | 存储键前缀，共用Redis时可按应用或业务区分。 |
+| `Text` | `captcha.TextConfig` | 见第一节 | 字母数字验证码配置。 |
+| `Slide` | `captcha.SlideConfig` | 见第二节 | 滑块拼图验证码配置。 |
+| `Click` | `captcha.ClickConfig` | 见第三节 | 文字点选验证码配置。 |
 
 ## 验证语义
 
