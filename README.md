@@ -5,7 +5,7 @@ Go 字母数字验证码、滑块拼图验证码、文字顺序点选验证码�
 验证码生成、图片绘制和答案校验由本库实现，不依赖 go-utils、base64Captcha、GoCaptcha、AjCaptcha、go-zero 或 GORM。基础字体和图像绘制使用 `golang.org/x/image`。需要 **Go 1.26+**。
 
 ```bash
-go get github.com/kuangshp/k-captcha@v0.2.1
+go get github.com/kuangshp/k-captcha@v0.3.0
 ```
 
 ## 三种验证码
@@ -51,6 +51,71 @@ ctx := context.Background() // HTTP 处理时使用 r.Context()。
 ```
 
 `Client`、内存存储均可并发复用。默认每个客户端使用独立内存，不能在生成和验证请求中分别创建新的默认客户端。使用共享 Redis Store 时，不同实例可以交叉生成、验证。
+
+## 后端配置宽高、字体和字号
+
+所有图片尺寸均在后端配置，单位为原图像素。全部字段可以省略，`captcha.New(captcha.Config{})` 即使用默认值：
+
+| 图片 | 宽高配置及默认值 | 字号配置及默认值 | 字体配置及默认值 |
+| --- | --- | --- | --- |
+| 字母数字 | `Text.Width=140`、`Height=46` | `Text.FontSize=0`：按字符格自动适配 | `Text.FontData`：内嵌 Go Regular |
+| 滑块背景 | `Slide.Width=310`、`Height=155` | 图片本身不绘制文字 | 不使用字体 |
+| 滑块拼图 | `Slide.PieceSize=48`：48×48 | 图片本身不绘制文字 | 不使用字体 |
+| 点选主图 | `Click.Width=480`、`Height=320` | `Click.FontSize=60` | `Click.FontData`：内嵌中文字体 |
+| 点选顺序提示图 | `Click.ThumbnailWidth=PointCount*42+12`、`ThumbnailHeight=48`；默认3个目标时138×48 | `Click.ThumbnailFontSize=28` | 与主图共用 `Click.FontData` |
+
+例如在服务启动时一次配置：
+
+```go
+client, err := captcha.New(captcha.Config{
+    Text: captcha.TextConfig{
+        Width:    200,
+        Height:   64,
+        FontSize: 32,
+        // FontData: nil, // 不传使用内嵌字体；传入值为 TTF/OTF 文件字节。
+    },
+    Slide: captcha.SlideConfig{
+        Width:     420,
+        Height:    210,
+        PieceSize: 56,
+    },
+    Click: captcha.ClickConfig{
+        Width:             360,
+        Height:            240,
+        FontSize:          40,
+        ThumbnailWidth:    180,
+        ThumbnailHeight:   64,
+        ThumbnailFontSize: 32,
+        // FontData: nil, // 主图和提示图共用此字体，省略使用内嵌中文字体。
+    },
+})
+if err != nil {
+    return err
+}
+```
+
+需要换字体时，由调用方读取字体文件后设置对应 `FontData`：
+
+```go
+fontBytes, err := os.ReadFile("./my-font.ttf") // 需要导入 os，也支持 OTF 文件。
+if err != nil {
+    return err
+}
+client, err := captcha.New(captcha.Config{
+    Text:  captcha.TextConfig{FontData: fontBytes},
+    Click: captcha.ClickConfig{FontData: fontBytes},
+})
+```
+
+也可以分别给 Text、Click 传不同的字体。字体需覆盖各自完整题库；默认题库不变时，自定义字体须同时包含相应字母数字和汉字。
+
+- `Text.FontSize=0` 会按 `min(Height, Width/Length)*0.76` 自动适配；默认尺寸约26.6px。显式字号至少8px，且须在字符格内为旋转留白，超出时构造函数返回错误。
+- 点选提示图宽高、字号可以独立设置，图片中已经绘制的字不受前端 CSS 的 `font-size` 控制。字号增大时应配合增大画布，无法容纳字形的配置会明确报错。
+- 点选响应包含主图 `width`、`height`，以及提示图 `thumbnailWidth`、`thumbnailHeight`；这些值与实际PNG尺寸一致。
+- 滑块的弹窗标题、拖动条提示文字属于前端组件，字体由前端设置；库不提供不生效的滑块字体字段。
+- 前端可以按需缩放整张图片；点选和拖动提交的坐标仍须还原到后端生成的原图尺寸。
+
+完整可编译的配置示例见 [ExampleConfig_layout](example_test.go)，可运行 `go test -run ExampleConfig_layout -v` 查看实际输出尺寸。
 
 ### 字母数字
 
@@ -330,4 +395,4 @@ Redis未配置时仅跳过外部集成测试；GitHub Actions 使用专用 Redis
 
 本库代码采用 [MIT](LICENSE)。中文子集字体单独采用 [SIL OFL 1.1](assets/OFL.txt)，英文字体和预设背景的来源见 [assets](assets/README.md)。AjCaptcha预设背景保留其随附的 [Apache-2.0许可证](assets/LICENSE.aj-captcha)，没有搬入项目业务代码或配置。
 
-通过检查后将源码和版本标签推送至 `https://github.com/kuangshp/k-captcha`。当前版本 `v0.2.1` 内嵌7张默认背景；`v0.2.0` 增加单次素材与点选背景配置，历史标签保留。其他项目使用上述 `go get` 命令固定版本。
+通过检查后将源码和版本标签推送至 `https://github.com/kuangshp/k-captcha`。当前版本 `v0.3.0` 补齐后端字号与提示图尺寸配置；已有预设、外部素材和历史版本标签保留。其他项目使用上述 `go get` 命令固定版本。

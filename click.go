@@ -18,15 +18,18 @@ const defaultCharacters = "春夏秋冬山川湖海风云星月花草树木青�
 
 // ClickConfig 配置文字顺序点选题；零值在四字主图中要求依次点选三个字。
 type ClickConfig struct {
-	Width          int           // 主图宽度，默认 480 像素。
-	Height         int           // 主图高度，默认 320 像素。
-	CharacterCount int           // 主图显示字数，默认 4，范围 2～9。
-	PointCount     int           // 按顺序点选的字数，默认 3，不超过主图字数。
-	FontSize       int           // 主图字号，默认 60 像素。
-	Tolerance      float64       // 笔画外接区域容差，默认 3 像素，范围 0～10。
-	Characters     string        // 题库，默认使用内嵌字体覆盖的汉字；扩展字库需同时提供字体。
-	FontData       []byte        // 可选 TTF/OTF 字体，默认内嵌的 Noto Sans SC 子集。
-	Backgrounds    []image.Image // 可选背景池；为空生成内置预设背景，否则随机选择并缩放。
+	Width             int           // 主图宽度，默认 480 像素。
+	Height            int           // 主图高度，默认 320 像素。
+	CharacterCount    int           // 主图显示字数，默认 4，范围 2～9。
+	PointCount        int           // 按顺序点选的字数，默认 3，不超过主图字数。
+	FontSize          int           // 主图字号，默认 60 像素。
+	ThumbnailWidth    int           // 顺序提示图宽度，默认 PointCount*42+12 像素。
+	ThumbnailHeight   int           // 顺序提示图高度，默认 48 像素。
+	ThumbnailFontSize int           // 顺序提示图字号，默认 28 像素；与主图共用 FontData。
+	Tolerance         float64       // 笔画外接区域容差，默认 3 像素，范围 0～10。
+	Characters        string        // 题库，默认使用内嵌字体覆盖的汉字；扩展字库需同时提供字体。
+	FontData          []byte        // 可选 TTF/OTF 字体，默认内嵌的 Noto Sans SC 子集。
+	Backgrounds       []image.Image // 可选背景池；为空生成内置预设背景，否则随机选择并缩放。
 }
 
 // ClickOptions 覆盖本次生成的背景、题库和字体；零值字段继承客户端配置。
@@ -38,13 +41,15 @@ type ClickOptions struct {
 
 // ClickChallenge 仅返回带文字的主图及顺序提示图片，不暴露目标坐标或文字答案。
 type ClickChallenge struct {
-	ID         string `json:"id"`         // 一次性挑战标识。
-	Image      string `json:"image"`      // 主图，PNG Data URL。
-	Thumbnail  string `json:"thumbnail"`  // 从左到右为点选顺序的提示图，PNG Data URL。
-	Width      int    `json:"width"`      // 主图原始宽度，像素。
-	Height     int    `json:"height"`     // 主图原始高度，像素。
-	PointCount int    `json:"pointCount"` // 需要按顺序提交的坐标数量。
-	ExpiresIn  int64  `json:"expiresIn"`  // 有效时长，秒。
+	ID              string `json:"id"`              // 一次性挑战标识。
+	Image           string `json:"image"`           // 主图，PNG Data URL。
+	Thumbnail       string `json:"thumbnail"`       // 从左到右为点选顺序的提示图，PNG Data URL。
+	Width           int    `json:"width"`           // 主图原始宽度，像素。
+	Height          int    `json:"height"`          // 主图原始高度，像素。
+	ThumbnailWidth  int    `json:"thumbnailWidth"`  // 顺序提示图原始宽度，像素。
+	ThumbnailHeight int    `json:"thumbnailHeight"` // 顺序提示图原始高度，像素。
+	PointCount      int    `json:"pointCount"`      // 需要按顺序提交的坐标数量。
+	ExpiresIn       int64  `json:"expiresIn"`       // 有效时长，秒。
 }
 
 // defaults 在初始化时校验题库、数量与网格容量，确保文字可完整绘制且区域不重叠。
@@ -77,6 +82,22 @@ func (config *ClickConfig) defaults() error {
 	config.Characters = string(chars)
 	if config.CharacterCount < 2 || config.CharacterCount > 9 || config.PointCount < 1 || config.PointCount > config.CharacterCount || len(chars) < config.CharacterCount || config.Width > 2048 || config.Height > 2048 || config.FontSize < 20 || config.FontSize > 128 || !finite(config.Tolerance) || config.Tolerance < 0 || config.Tolerance > 10 {
 		return errors.New("captcha: invalid click dimensions, counts, alphabet or tolerance")
+	}
+	if config.ThumbnailWidth == 0 {
+		config.ThumbnailWidth = config.PointCount*42 + 12
+	}
+	if config.ThumbnailHeight == 0 {
+		config.ThumbnailHeight = 48
+	}
+	if config.ThumbnailFontSize == 0 {
+		config.ThumbnailFontSize = 28
+	}
+	if config.ThumbnailWidth <= 12 || config.ThumbnailWidth > 2048 || config.ThumbnailHeight <= 8 || config.ThumbnailHeight > 512 || config.ThumbnailFontSize < 8 || config.ThumbnailFontSize > 128 {
+		return errors.New("captcha: invalid click thumbnail dimensions or font size")
+	}
+	thumbSide := min((config.ThumbnailWidth-12)/config.PointCount-2, config.ThumbnailHeight-8)
+	if float64(config.ThumbnailFontSize) > float64(thumbSide)*.76 {
+		return errors.New("captcha: click thumbnail too small for configured font size")
 	}
 	cols := int(math.Ceil(math.Sqrt(float64(config.CharacterCount))))
 	rows := (config.CharacterCount + cols - 1) / cols
@@ -187,17 +208,20 @@ func (c *Client) GenerateClick(ctx context.Context, options ...ClickOptions) (*C
 		}
 		order[i], order[i+j] = order[i+j], order[i]
 	}
-	thumb := image.NewRGBA(image.Rect(0, 0, config.PointCount*42+12, 48))
+	thumb := image.NewRGBA(image.Rect(0, 0, config.ThumbnailWidth, config.ThumbnailHeight))
 	draw.Draw(thumb, thumb.Bounds(), image.NewUniform(color.White), image.Point{}, draw.Src)
+	thumbCell := (config.ThumbnailWidth - 12) / config.PointCount
+	thumbSide := min(thumbCell-2, config.ThumbnailHeight-8)
 	targets := make([]rectangle, config.PointCount)
 	for i := 0; i < config.PointCount; i++ {
 		index := order[i]
 		targets[i] = areas[index]
-		letter, err := glyph(clickFont, chars[index], 28, 40, color.RGBA{28, 43, 62, 255})
+		letter, err := glyph(clickFont, chars[index], float64(config.ThumbnailFontSize), thumbSide, color.RGBA{28, 43, 62, 255})
 		if err != nil {
 			return nil, err
 		}
-		draw.Draw(thumb, image.Rect(i*42+6, 4, i*42+46, 44), letter, image.Point{}, draw.Over)
+		x, y := i*thumbCell+6+(thumbCell-2-thumbSide)/2, (config.ThumbnailHeight-thumbSide)/2
+		draw.Draw(thumb, image.Rect(x, y, x+thumbSide, y+thumbSide), letter, image.Point{}, draw.Over)
 	}
 	encoded, err := encodePNG(canvas)
 	if err != nil {
@@ -211,7 +235,7 @@ func (c *Client) GenerateClick(ctx context.Context, options ...ClickOptions) (*C
 	if err != nil {
 		return nil, err
 	}
-	return &ClickChallenge{ID: id, Image: encoded, Thumbnail: prompt, Width: config.Width, Height: config.Height, PointCount: config.PointCount, ExpiresIn: c.expiresIn()}, nil
+	return &ClickChallenge{ID: id, Image: encoded, Thumbnail: prompt, Width: config.Width, Height: config.Height, ThumbnailWidth: config.ThumbnailWidth, ThumbnailHeight: config.ThumbnailHeight, PointCount: config.PointCount, ExpiresIn: c.expiresIn()}, nil
 }
 
 // VerifyClick 原子消费挑战，逐项核对坐标数量、顺序及目标区域。

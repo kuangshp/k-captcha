@@ -15,6 +15,7 @@ import (
 type TextConfig struct {
 	Width         int    // 图片宽度，默认 140 像素。
 	Height        int    // 图片高度，默认 46 像素。
+	FontSize      int    // 字号，原图像素；0 按字符格自动适配，显式设置需为旋转留白。
 	Length        int    // 答案长度，默认 4，范围 1～12。
 	Alphabet      string // 默认去除易混淆字符的字母数字；纯数字可设为 0123456789。
 	CaseSensitive bool   // 是否区分大小写，默认 false；验证会去除答案首尾空白。
@@ -52,6 +53,10 @@ func (config *TextConfig) defaults() error {
 	if len(chars) < 2 || config.Length < 1 || config.Length > 12 || config.Width < config.Length*18 || config.Width > 2048 || config.Height < 32 || config.Height > 512 {
 		return errors.New("captcha: invalid text dimensions, length or alphabet")
 	}
+	side := min(config.Height, config.Width/config.Length)
+	if config.FontSize < 0 || (config.FontSize != 0 && (config.FontSize < 8 || float64(config.FontSize) > float64(side)*.76)) {
+		return errors.New("captcha: text font size must fit the image with rotation margins")
+	}
 	return nil
 }
 
@@ -67,6 +72,10 @@ func (c *Client) GenerateText(ctx context.Context) (*TextChallenge, error) {
 	draw.Draw(canvas, canvas.Bounds(), image.NewUniform(color.RGBA{240, 244, 250, 255}), image.Point{}, draw.Src)
 	cell := config.Width / config.Length
 	side := min(config.Height, cell)
+	fontSize := float64(config.FontSize)
+	if fontSize == 0 {
+		fontSize = float64(side) * .76
+	}
 	for i := range answer {
 		index, err := randomInt(len(chars))
 		if err != nil {
@@ -74,7 +83,7 @@ func (c *Client) GenerateText(ctx context.Context) (*TextChallenge, error) {
 		}
 		answer[i] = chars[index]
 		ink := color.RGBA{uint8(25 + rand.IntN(70)), uint8(30 + rand.IntN(70)), uint8(50 + rand.IntN(70)), 255}
-		letter, err := glyph(c.textFont, answer[i], float64(side)*.76, side, ink)
+		letter, err := glyph(c.textFont, answer[i], fontSize, side, ink)
 		if err != nil {
 			return nil, err
 		}
