@@ -1,7 +1,6 @@
 package captcha
 
 import (
-	"errors"
 	"fmt"
 	"image"
 	_ "image/gif"
@@ -9,6 +8,9 @@ import (
 	_ "image/png"
 	"io/fs"
 	"os"
+	"path"
+	"slices"
+	"strings"
 )
 
 // LoadImage 按本地文件路径读取并解码PNG/JPEG/GIF，调用方无需手动打开、关闭或注册解码器。
@@ -30,33 +32,55 @@ func LoadImageFS(files fs.FS, name string) (image.Image, error) {
 	return decodeImageFile(file, name)
 }
 
-// LoadImagesFS 按资源名或Glob模式批量加载背景，可直接传给SlideConfig/ClickConfig.Backgrounds。
-// 每个模式必须至少匹配一个文件；按模式顺序及模式内文件名顺序加载，重叠文件只读取一次。
+// LoadImagesFS 加载背景池；不传patterns时递归查找PNG/JPG/JPEG/GIF文件，按路径排序。
+// 指定资源名或Glob模式时，每个模式必须匹配文件，按模式及文件名顺序加载并去重。
 func LoadImagesFS(files fs.FS, patterns ...string) ([]image.Image, error) {
+	var names []string
 	if len(patterns) == 0 {
-		return nil, errors.New("captcha: at least one image path or pattern is required")
+		err := fs.WalkDir(files, ".", func(name string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if entry.IsDir() {
+				return nil
+			}
+			switch strings.ToLower(path.Ext(name)) {
+			case ".png", ".jpg", ".jpeg", ".gif":
+				names = append(names, name)
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, fmt.Errorf("captcha: scan images: %w", err)
+		}
+		if len(names) == 0 {
+			return nil, fmt.Errorf("captcha: no supported images found: %w", fs.ErrNotExist)
+		}
+		slices.Sort(names)
+	} else {
+		for _, pattern := range patterns {
+			matches, err := fs.Glob(files, pattern)
+			if err != nil {
+				return nil, fmt.Errorf("captcha: match images %q: %w", pattern, err)
+			}
+			if len(matches) == 0 {
+				return nil, fmt.Errorf("captcha: no images match %q: %w", pattern, fs.ErrNotExist)
+			}
+			names = append(names, matches...)
+		}
 	}
 	var images []image.Image
 	seen := make(map[string]bool)
-	for _, pattern := range patterns {
-		matches, err := fs.Glob(files, pattern)
+	for _, name := range names {
+		if seen[name] {
+			continue
+		}
+		img, err := LoadImageFS(files, name)
 		if err != nil {
-			return nil, fmt.Errorf("captcha: match images %q: %w", pattern, err)
+			return nil, err
 		}
-		if len(matches) == 0 {
-			return nil, fmt.Errorf("captcha: no images match %q: %w", pattern, fs.ErrNotExist)
-		}
-		for _, name := range matches {
-			if seen[name] {
-				continue
-			}
-			img, err := LoadImageFS(files, name)
-			if err != nil {
-				return nil, err
-			}
-			images = append(images, img)
-			seen[name] = true
-		}
+		images = append(images, img)
+		seen[name] = true
 	}
 	return images, nil
 }

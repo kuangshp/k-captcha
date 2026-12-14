@@ -121,8 +121,8 @@ func TestImageLoadingErrors(t *testing.T) {
 	if _, err := LoadImageFS(files, "bad.txt"); !errors.Is(err, image.ErrFormat) {
 		t.Fatalf("invalid image: %v", err)
 	}
-	if _, err := LoadImagesFS(files); err == nil {
-		t.Fatal("empty patterns accepted")
+	if _, err := LoadImagesFS(fstest.MapFS{}); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("empty image file system: %v", err)
 	}
 	if _, err := LoadImagesFS(files, "["); !errors.Is(err, path.ErrBadPattern) {
 		t.Fatalf("invalid pattern: %v", err)
@@ -137,6 +137,49 @@ func TestImageLoadingErrors(t *testing.T) {
 		t.Fatal("missing file silently ignored")
 	}
 }
+
+// TestAutomaticImageDiscovery 不传路径时递归加载全部图片，忽略其他资源并识别大写后缀。
+func TestAutomaticImageDiscovery(t *testing.T) {
+	files := fstest.MapFS{
+		"README.md":             &fstest.MapFile{Data: []byte("not an image")},
+		"assets/font.ttf":       &fstest.MapFile{Data: []byte("font")},
+		"assets/nested/a.png":   &fstest.MapFile{Data: imageFixture(t, "png", 8)},
+		"assets/y.GIF":          &fstest.MapFile{Data: imageFixture(t, "gif", 12)},
+		"assets/z.JPEG":         &fstest.MapFile{Data: imageFixture(t, "jpeg", 10)},
+		"assets/bracket[1].JPG": &fstest.MapFile{Data: imageFixture(t, "jpeg", 14)},
+	}
+	images, err := LoadImagesFS(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(images) != 4 {
+		t.Fatalf("got %d discovered images", len(images))
+	}
+	for i, width := range []int{14, 8, 12, 10} {
+		if images[i].Bounds().Dx() != width {
+			t.Fatalf("incorrect discovery order at %d", i)
+		}
+	}
+	// 仍可通过原来的路径参数只加载指定子集。
+	selected, err := LoadImagesFS(files, "assets/z.JPEG")
+	if err != nil || len(selected) != 1 || selected[0].Bounds().Dx() != 10 {
+		t.Fatalf("explicit selection changed: %v", err)
+	}
+	if _, err := LoadImagesFS(fstest.MapFS{"README.md": &fstest.MapFile{Data: []byte("only documentation")}}); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("no image files: %v", err)
+	}
+	if images, err := LoadImagesFS(fstest.MapFS{"a.png": &fstest.MapFile{Data: imageFixture(t, "png", 8)}, "b.png": &fstest.MapFile{Data: []byte("bad image")}}); images != nil || !errors.Is(err, image.ErrFormat) {
+		t.Fatal("bad discovered image silently ignored")
+	}
+	if _, err := LoadImagesFS(failingImageFS{}); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("scan error not preserved: %v", err)
+	}
+}
+
+type failingImageFS struct{} // 模拟无法读取根目录的文件系统。
+
+// Open 返回真实文件系统可能产生的权限错误。
+func (failingImageFS) Open(string) (fs.File, error) { return nil, fs.ErrPermission }
 
 type trackedFS struct {
 	fs.FS

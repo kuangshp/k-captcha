@@ -23,7 +23,7 @@ var presetFiles embed.FS
 
 // defaultBackgrounds 只解码一次随包内嵌的预设；生成时只读原图并写入独立画布。
 var defaultBackgrounds = sync.OnceValues(func() ([]image.Image, error) {
-	return LoadImagesFS(presetFiles, "assets/original/*.png")
+	return LoadImagesFS(presetFiles)
 })
 
 // validateBackgrounds 在素材进入客户端或单次生成入口时检查可绘制区域。

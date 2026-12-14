@@ -5,7 +5,7 @@ Go 验证码工具库，提供字母数字、滑块拼图、文字顺序点选�
 需要 **Go 1.26+**：
 
 ```bash
-go get github.com/kuangshp/k-captcha@v0.4.1
+go get github.com/kuangshp/k-captcha@v0.5.0
 ```
 
 验证码生成、图片绘制和答案校验由本库实现，不依赖 go-utils、base64Captcha、GoCaptcha、AjCaptcha、go-zero 或 GORM。基础图像和字体处理使用 `golang.org/x/image`；内置素材的来源见[内置素材来源](#内置素材来源)，许可全文集中保留在 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
@@ -348,7 +348,7 @@ import (
 var backgroundFiles embed.FS
 
 func main() {
-    backgrounds, err := captcha.LoadImagesFS(backgroundFiles, "assets/backgrounds/*")
+    backgrounds, err := captcha.LoadImagesFS(backgroundFiles)
     if err != nil {
         log.Fatal(err)
     }
@@ -385,7 +385,7 @@ func main() {
 | --- | --- | --- | --- |
 | `LoadImage(path)` | 本地图片文件路径 | `image.Image` | 直接从磁盘读取一张图片，相对路径基于工作目录。 |
 | `LoadImageFS(files, name)` | `embed.FS` 等 `fs.FS` 和单个资源名 | `image.Image` | 从已嵌入的文件系统加载一张图片。 |
-| `LoadImagesFS(files, patterns...)` | `fs.FS` 和资源名 / Glob模式 | `[]image.Image` | 批量得到背景池，可直接传给 `Backgrounds`。 |
+| `LoadImagesFS(files, patterns...)` | `fs.FS`；路径参数可省略 | `[]image.Image` | 省略路径时递归查找所有支持的图片；也可指定资源名 / Glob模式筛选子集。 |
 
 单张嵌入图片也可以这样取，用于上文的 `myImage`：
 
@@ -407,12 +407,13 @@ if err != nil {
 challenge, err := client.GenerateClick(ctx, captcha.ClickOptions{Background: myImage})
 ```
 
-运行时加载整个本地图片池，也可使用 `captcha.LoadImagesFS(os.DirFS("./backgrounds"), "*.png")`，需要导入 `os`。
+运行时加载整个本地图片池，也可使用 `captcha.LoadImagesFS(os.DirFS("./backgrounds"))`，需要导入 `os`。
 
 - 支持PNG、JPEG、GIF，依据文件内容识别格式，库负责注册解码器。
 - FS资源名使用正斜线相对路径；本地 `LoadImage` 支持操作系统文件路径。这些方法不下载HTTP URL。
-- 批量模式按传入模式顺序及每个模式内的文件名顺序加载，重叠文件只读取一次；每个模式都必须匹配文件。
-- 背景目录应存放图片；可用 `*.png` 等模式限定格式。文件缺失、模式无匹配或解码失败明确返回错误，不返回部分素材，也不会静默改用预设。
+- 省略路径参数时，递归扫描传入文件系统内所有 `.png`、`.jpg`、`.jpeg`、`.gif` 文件（后缀不区分大小写），按完整资源名排序，忽略其他类型的资源。已经通过 `go:embed` 指定背景范围时，无需在加载方法中重复写路径。
+- 需要筛选部分图片时仍可使用 `captcha.LoadImagesFS(backgroundFiles, "assets/backgrounds/*.png")`。指定模式时按模式及文件名顺序加载，重叠文件只读取一次，每个模式都必须匹配文件。
+- 自动扫描没有找到图片、文件读取或图片解码失败时明确返回错误；指定模式无匹配也会报错，不返回部分素材，不会静默改用预设。
 - 建议在启动时加载一次，传给全局配置。已有 `image.Image` 也可继续直接传入，生成方法的素材优先级不变。
 
 可执行的嵌入示例见 [ExampleLoadImagesFS](example_test.go)，运行 `go test -run ExampleLoad -v` 查看实际结果。
@@ -574,4 +575,4 @@ Redis未配置时仅跳过外部集成测试；GitHub Actions 使用专用 Redis
 
 本库代码采用 [MIT](LICENSE)。英文字体、中文子集字体和预设背景的完整许可及版权声明集中保留在 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，不再分散放置在assets目录；没有搬入项目业务代码或配置。
 
-通过检查后将源码和版本标签推送至 `https://github.com/kuangshp/k-captcha`。当前版本 `v0.4.1` 整理素材说明与许可文件，接口和运行行为不变；历史版本标签保留。其他项目使用上述 `go get` 命令固定版本。
+通过检查后将源码和版本标签推送至 `https://github.com/kuangshp/k-captcha`。当前版本 `v0.5.0` 支持省略批量加载路径，自动发现传入文件系统里的图片；显式筛选和历史版本标签保留。其他项目使用上述 `go get` 命令固定版本。

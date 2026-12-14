@@ -13,7 +13,7 @@ var exampleBackgrounds embed.FS
 
 // ExampleLoadImagesFS 使用编译时嵌入的图片池，调用方不再手动打开文件或解码图片。
 func ExampleLoadImagesFS() {
-	backgrounds, err := captcha.LoadImagesFS(exampleBackgrounds, "assets/original/*.png")
+	backgrounds, err := captcha.LoadImagesFS(exampleBackgrounds)
 	if err != nil {
 		fmt.Println(err)
 		return
