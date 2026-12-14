@@ -1,0 +1,6 @@
+.DS_Store
+/captcha-images/
+/coverage.out
+/coverage.html
+/dist/
+*.test
