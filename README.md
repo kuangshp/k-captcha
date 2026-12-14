@@ -5,7 +5,7 @@ Go 验证码工具库，提供字母数字、滑块拼图、文字顺序点选�
 需要 **Go 1.26+**：
 
 ```bash
-go get github.com/kuangshp/k-captcha@v0.5.0
+go get github.com/kuangshp/k-captcha
 ```
 
 验证码生成、图片绘制和答案校验由本库实现，不依赖 go-utils、base64Captcha、GoCaptcha、AjCaptcha、go-zero 或 GORM。基础图像和字体处理使用 `golang.org/x/image`；内置素材的来源见[内置素材来源](#内置素材来源)，许可全文集中保留在 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
