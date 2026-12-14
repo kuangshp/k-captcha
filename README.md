@@ -124,29 +124,95 @@ ok, err := client.VerifyClick(ctx, challenge.ID, []captcha.Point{
 
 ### 外部图片和文字：不传使用默认值
 
-全局配置适用于固定素材池；滑块、点选均可设置背景，点选可同时设置自己的题库：
+`myImage` 的类型是 `image.Image`。先用 `os.Open` 打开自己的图片文件，再通过 `image.Decode` 解码；把解码结果传给 `Backgrounds` 或单次选项的 `Background`。
+
+下面是完整可运行示例，滑块和点选共用一张外部图片：
 
 ```go
-client, err := captcha.New(captcha.Config{
-    Slide: captcha.SlideConfig{
-        Backgrounds: []image.Image{myImage},
-    },
-    Click: captcha.ClickConfig{
-        Backgrounds: []image.Image{myImage, anotherImage},
-        Characters: "春夏秋冬山川湖海",
-        // FontData: myFontBytes, // 扩展默认字体未覆盖的字时提供 TTF/OTF 数据。
-    },
-})
+package main
+
+import (
+    "context"
+    "flag"
+    "fmt"
+    "image"
+    _ "image/jpeg" // 注册 JPEG 解码器。
+    _ "image/png"  // 注册 PNG 解码器。
+    "log"
+    "os"
+
+    captcha "github.com/kuangshp/k-captcha"
+)
+
+func main() {
+    path := flag.String("background", "./photo.jpg", "自定义背景文件路径")
+    flag.Parse()
+
+    file, err := os.Open(*path)
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer file.Close()
+
+    myImage, _, err := image.Decode(file)
+    if err != nil {
+        log.Fatal(err)
+    }
+
+    client, err := captcha.New(captcha.Config{
+        Slide: captcha.SlideConfig{
+            Backgrounds: []image.Image{myImage},
+        },
+        Click: captcha.ClickConfig{
+            Backgrounds: []image.Image{myImage},
+            Characters: "春夏秋冬山川湖海",
+        },
+    })
+    if err != nil {
+        log.Fatal(err)
+    }
+
+    ctx := context.Background()
+    slide, err := client.GenerateSlide(ctx)
+    if err != nil {
+        log.Fatal(err)
+    }
+    click, err := client.GenerateClick(ctx)
+    if err != nil {
+        log.Fatal(err)
+    }
+    fmt.Printf("滑块 %dx%d；点选 %dx%d\n", slide.Width, slide.Height, click.Width, click.Height)
+    // HTTP 项目中将 slide / click 响应给前端，并在生成与验证请求之间复用 client。
+}
 ```
 
-若每次请求的图片、文字不同，可以在生成时传一组可选素材：
+保存为 `main.go`，安装本库后运行：
+
+```bash
+go run . -background /path/to/photo.jpg
+```
+
+`./photo.jpg` 相对于进程工作目录，也可以传绝对路径。`image.Decode` 根据图片内容识别格式，需像上面那样导入对应解码器；GIF 可额外导入 `_ "image/gif"`。
+
+如果拿到的是文件读取、上传或其他来源的图片字节，用 `bytes.NewReader` 解码即可（需导入 `bytes` 及相应图片解码器）：
+
+```go
+myImage, _, err := image.Decode(bytes.NewReader(imageBytes)) // imageBytes 的类型为 []byte。
+if err != nil {
+    return err
+}
+```
+
+多张图片分别解码后，传 `[]image.Image{myImage, anotherImage}`，库会随机选取其中一张。固定素材池建议启动时加载一次，`captcha.New` 会复制图片供后续请求使用。
+
+若每次请求的图片、文字不同，完成上面的图片解码后，也可以在生成时传一组可选素材（以下为函数内调用片段）：
 
 ```go
 slide, err := client.GenerateSlide(ctx, captcha.SlideOptions{
     Background: myImage,
 })
 click, err := client.GenerateClick(ctx, captcha.ClickOptions{
-    Background: anotherImage,
+    Background: myImage,
     Characters: "春夏秋冬",
     // FontData: myFontBytes,
 })
